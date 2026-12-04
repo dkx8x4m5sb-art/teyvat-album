@@ -13,18 +13,17 @@ TARGET = "ios/App/App/AppDelegate.swift"
 
 BOOT = '''
     // --- AlbumAuth：CI 注入的本地插件注册 ---
+    // 必须在 WebView 首次加载之前完成注册，否则 JS 侧看不到插件。
+    // 这里按多个时间点尝试，第一次成功即返回（install 内部有 registered 守卫）。
+    for delay in [0.02, 0.25, 1.0] {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            AlbumAuthPlugin.install()
+        }
+    }
     NotificationCenter.default.addObserver(
         forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
     ) { _ in
-        if AlbumAuthPlugin.registered { return }
-        guard let scene = UIApplication.shared.connectedScenes
-                    .compactMap({ $0 as? UIWindowScene }).first,
-              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
-                        as? CAPBridgeViewController,
-              let b = root.bridge else { return }
-        b.registerPluginInstance(AlbumAuthPlugin())
-        AlbumAuthPlugin.registered = true
-        print("[AlbumAuth] registered")
+        AlbumAuthPlugin.install()
     }
 '''
 
