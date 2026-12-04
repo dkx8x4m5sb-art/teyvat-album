@@ -31,7 +31,7 @@
 
   /* ---------------- 主题 ---------------- */
   const THEME_COLOR = {
-    dawn: '#171326', day: '#f3eee4', dusk: '#1a1013', night: '#0b0e14',
+    dawn: '#3a2b3f', day: '#8a5b52', dusk: '#4a2a1e', night: '#221419',
   };
 
   function applyTheme(slot, force) {
@@ -57,63 +57,107 @@
   }
 
   /* ---------------- 书架 ---------------- */
-  function coverFor(b) {
+  const PLACEHOLDERS = ['assets/frame-a.png', 'assets/frame-b.png', 'assets/frame-c.png'];
+
+  function coverFor(b, i) {
     if (b.cover) return b.cover;
     const p = b.pages && b.pages[0];
-    return p ? (p.src || p.url) : '';
+    if (p && (p.src || p.url)) return p.src || p.url;
+    return PLACEHOLDERS[(i || 0) % PLACEHOLDERS.length];
   }
 
   function bookCard(b, i) {
     const el = document.createElement('article');
-    el.className = 'book-card';
-    el.style.animationDelay = (i * 70) + 'ms';
+    el.className = 'book';
+    el.style.animationDelay = (i * 80) + 'ms';
+    const title = b.title || '未命名';
+    const en = String(b.en || b.subtitle || 'TEYVAT ALBUM').toUpperCase().slice(0, 24);
     el.innerHTML = `
-      <div class="book-cover">
-        <img alt="${b.title || ''}" loading="lazy">
-        <span class="cover-corner tl"></span><span class="cover-corner tr"></span>
-        <span class="cover-corner bl"></span><span class="cover-corner br"></span>
-        <span class="cover-vol">卷 ${b.volume || '壹'}</span>
+      <div class="spine"><b>${title}</b></div>
+      <div class="face">
+        <div class="face-title">${title}</div>
+        <div class="face-en">${en}</div>
+        <img class="stamp" src="assets/crest.png" alt="">
+        <div class="pic">
+          <img class="shot" alt="" loading="lazy">
+          <img class="frame" src="assets/card-frame.png" alt="">
+        </div>
+        <div class="face-foot"><span>${b.pageCount || 0} 页</span><i>·</i><span>${b.volume || '第一卷'}</span></div>
       </div>
-      <div class="book-meta">
-        <b>${b.title || '未命名'}</b>
-        <i>${b.pageCount || 0} 页 · ${b.subtitle || '设定集'}</i>
-      </div>`;
-    const img = el.querySelector('img');
-    img.onload = () => img.classList.add('is-loaded');
+      <i class="cnr a"></i><i class="cnr b"></i><i class="cnr c"></i><i class="cnr d"></i>`;
+    const img = el.querySelector('.shot');
     img.onerror = () => {
-      if (b.pages && b.pages[0] && img.src !== b.pages[0].url) img.src = b.pages[0].url;
+      const p = b.pages && b.pages[0];
+      if (p && p.url && img.src !== p.url) img.src = p.url;
     };
-    img.src = coverFor(b);
+    img.src = coverFor(b, i);
     el.addEventListener('click', () => openBook(b));
     return el;
   }
 
-  function ghostCard() {
+  /** 官方锁定封面（book-cover-locked.png）做的未开放卷册卡 */
+  function lockedCard(text, note, i) {
     const el = document.createElement('article');
-    el.className = 'book-card ghost';
+    el.className = 'book locked';
+    el.style.animationDelay = ((i || 0) * 80) + 'ms';
     el.innerHTML = `
-      <div class="book-cover">
-        <div class="ghost-in"><b>◇</b>更多卷册<br>同步后自动收录</div>
+      <div class="spine"><b>「未开放」</b></div>
+      <div class="face">
+        <div class="face-title">${text}</div>
+        <div class="face-en">COMING SOON</div>
+        <div class="lock-note">${note}</div>
       </div>
-      <div class="book-meta"><b>待更新</b><i>等待官方开放</i></div>`;
+      <i class="cnr a"></i><i class="cnr b"></i><i class="cnr c"></i><i class="cnr d"></i>`;
+    el.addEventListener('click', () => toast('这一卷官方还没开放，先看看已上架的卷册吧', 2600));
     return el;
+  }
+
+  /* ---------------- 阅读进度 ---------------- */
+  function saveProgress(b, page) {
+    if (!b) return;
+    try {
+      localStorage.setItem('progress', JSON.stringify({
+        slug: b.slug, title: b.title, page: page || 0, at: Date.now(),
+      }));
+    } catch (e) { /* 隐私模式忽略 */ }
+    updateContinue();
+  }
+
+  function readProgress() {
+    try { return JSON.parse(localStorage.getItem('progress') || 'null'); } catch (e) { return null; }
+  }
+
+  function updateContinue() {
+    const p = readProgress();
+    const btn = $('btnContinue');
+    if (!btn) return;
+    const hit = p && state.books.some((b) => b.slug === p.slug);
+    const any = state.books.length > 0;
+    btn.classList.toggle('hide', !(hit || any));
+    const label = btn.querySelector('span');
+    if (label) label.textContent = hit ? '继续阅读' : '开始阅读';
+    btn.title = hit ? `《${p.title}》第 ${p.page + 1} 页` : '从第一卷开始';
   }
 
   function renderShelf() {
     const grid = $('shelfGrid');
     grid.innerHTML = '';
     $('bookCount').textContent = String(state.books.length);
-    $('shelfCount').textContent = state.books.length ? `${state.books.length} 卷` : '';
 
     if (!state.books.length) {
       const empty = document.createElement('div');
       empty.className = 'shelf-empty';
-      empty.innerHTML = `<p>书库还是空的</p><small>点「同步资源」拉取设定集，或先看演示内容</small>`;
+      empty.innerHTML = `<p>书架还空着</p><small>登录后点右上角同步，<br>拉取《果壳里的提瓦特》纪念册</small>`;
       grid.appendChild(empty);
-      return;
+    } else {
+      state.books.forEach((b, i) => grid.appendChild(bookCard(b, i)));
+      grid.appendChild(lockedCard('下一卷', '2027 年 1 月 6 日 20:00 开启', state.books.length));
     }
-    state.books.forEach((b, i) => grid.appendChild(bookCard(b, i)));
-    if (state.books.length < 3) grid.appendChild(ghostCard());
+
+    $('shelfNote').textContent = state.books.length
+      ? `— 共 ${state.books.length} 卷 · 下滑查看 —`
+      : '— 还没有卷册 —';
+    updateContinue();
   }
 
   /* ---------------- 阅读器 ---------------- */
@@ -188,6 +232,7 @@
     if (spread) v -= v % 2;
     state.page = v;
     renderPages(animate !== false);
+    saveProgress(state.book, v);
   }
 
   function step(n) {
@@ -195,9 +240,9 @@
     goPage(state.page + n * spread);
   }
 
-  function openBook(b) {
+  function openBook(b, startPage) {
     state.book = b;
-    state.page = 0;
+    state.page = clamp(Number(startPage) || 0, 0, Math.max(0, (b.pageCount || 1) - 1));
     document.body.classList.add('is-reading');
     $('viewShelf').classList.remove('is-active');
     $('viewReader').classList.add('is-active');
@@ -205,9 +250,9 @@
     // 竖屏单页 / 横屏双页
     state.layout = window.innerWidth > window.innerHeight ? 'spread' : 'single';
     renderPages(false);
-    if (state.settings.musicEnabled && b.bgm) {
-      Music.play({ chapterSrc: b.bgm, chapterName: b.title });
-    }
+    saveProgress(b, state.page);
+    if (b.bgm) Music.play({ chapterSrc: b.bgm, chapterName: b.title });
+    else Music.play({});
   }
 
   function closeBook() {
@@ -216,6 +261,7 @@
     $('viewShelf').classList.add('is-active');
     state.book = null;
     if (state.settings.musicEnabled) Music.play({});
+    updateContinue();
   }
 
   async function exportWholeBook() {
@@ -600,14 +646,30 @@
     on($('sheetMask'), 'click', closeSheet);
     on($('btnOpenWeb'), 'click', () => B.openExternal(Library.EVENT_PAGE));
 
-    // 底部导航
-    [...document.querySelectorAll('.tab')].forEach((tab) => {
-      on(tab, 'click', () => {
-        const k = tab.dataset.tab;
-        if (k === 'settings') { openSheet(); return; }
-        if (k === 'sync') { doSync(); return; }
-        closeBook();
-      });
+    // 右侧圆钮
+    on($('btnContinue'), 'click', () => {
+      const p = readProgress();
+      const b = (p && state.books.find((x) => x.slug === p.slug)) || state.books[0];
+      if (b) openBook(b, p && p.slug === b.slug ? p.page : 0);
+      else toast('书架还是空的，先点右上角同步', 2400);
+    });
+    on($('btnHelp'), 'click', () =>
+      toast('第一步：设置里登录米游社。第二步：回书架点右上角同步。第三步：点书卡开始阅读。', 5200));
+    on($('btnMusic'), 'click', () => {
+      if (Music.playing) { Music.pause(); toast('音乐已暂停', 1600); }
+      else { Music.resume(); toast('音乐已恢复', 1600); }
+      $('btnMusic').classList.toggle('is-off', !Music.playing);
+    });
+    on($('btnAbout'), 'click', () => {
+      openSheet();
+      setTimeout(() => {
+        const body = document.querySelector('.sheet-body');
+        if (body) body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' });
+      }, 420);
+    });
+    on($('btnSoundNow'), 'click', () => {
+      const name = Music.trackName || '未播放';
+      toast(`正在播放：${name} · ${Music.qualityLabel}`, 2600);
     });
 
     // 阅读器
@@ -702,7 +764,13 @@
 
   /* ---------------- 启动 ---------------- */
   async function boot() {
-    const hint = $('splashHint');
+    const hint = $('bootHint');
+    const bar = $('bootBar');
+    const step = (pct, text) => {
+      if (bar) bar.style.width = pct + '%';
+      if (text && hint) hint.textContent = text;
+    };
+    step(10, '正在读取设置…');
 
     // 设置
     try {
@@ -717,7 +785,7 @@
     state.slot = Music.pickSlot();
     applyTheme(state.slot);
 
-    hint.textContent = '正在读取书库…';
+    step(38, '正在展开书架…');
     bindUI();
     handleResize();
 
@@ -731,10 +799,11 @@
     }
 
     // 本地库
+    step(62, '正在取出卷册…');
     state.books = await Library.load();
     renderShelf();
     if (!state.books.length) {
-      hint.textContent = '正在准备示例内容…';
+      step(78, '正在准备示例内容…');
       fallbackDemo();
     }
 
@@ -761,10 +830,13 @@
       });
     }
 
+    step(100, '准备就绪');
     setTimeout(() => {
-      $('splash').classList.add('is-gone');
+      $('boot').classList.add('is-off');
       $('storageState').textContent = B.isNative ? '本地存储' : '浏览器预览';
-    }, 620);
+      $('uidText').textContent = state.loggedIn ? '已连接米游社' : (B.isNative ? '未登录' : '预览模式');
+      updateContinue();
+    }, 1200);
   }
 
   document.addEventListener('DOMContentLoaded', boot);

@@ -1,15 +1,15 @@
 /* ==========================================================================
-   music.js —— 时段音乐引擎
+   music.js —— 音乐引擎
    三个音源层级，按可用性降级：
      1. 当前卷册在活动页自带的配乐（chapter_bgm）
-     2. Web Audio 实时合成的氛围乐（四时段不同调式）
-   说明：官方原声为受版权保护的录音制品，不随应用分发；此处合成音为非采样原创。
+     2. 活动页原声 assets/theme.mp3（官方页面本身使用的 BGM）
+     3. Web Audio 实时合成的氛围乐（离线兜底，非任何原曲采样）
+   theme.mp3 取自活动页公开资源，仅随本粉丝应用离线缓存，不再分发。
    ========================================================================== */
 (function () {
   'use strict';
 
   const SLOTS = ['dawn', 'day', 'dusk', 'night'];
-
   const SLOT_LABEL = { dawn: '黎明', day: '白昼', dusk: '黄昏', night: '夜晚' };
 
   /* 四个时段各自的和弦骨架（根音 Hz / 三音 / 五音），整体偏五声，避免明显大小调 */
@@ -25,6 +25,11 @@
   /* 音质档位 → 合成链低通截止频率（音质越高，高频保留越多、泛音越完整） */
   const QUALITY_CUT = { standard: 3200, high: 7200, lossless: 16000 };
 
+  const QUALITY_LABEL = { standard: '标准', high: '高', lossless: '无损' };
+
+  const THEME_SRC = 'assets/theme.mp3';
+  const THEME_NAME = 'Eternal Anamnesis';
+
   function pickSlot(d = new Date()) {
     const h = d.getHours() + d.getMinutes() / 60;
     if (h >= 5 && h < 8) return 'dawn';
@@ -37,16 +42,22 @@
     ctx: null,
     master: null,
     rev: null,
+    lp: null,
     timer: null,
     slot: 'night',
     playing: false,
+    mode: 'idle',        // idle | chapter | theme | synth
     volume: 0.45,
     quality: 'lossless',
     enabled: true,
     chapterEl: null,
     chapterSrc: '',
+    themeEl: null,
+    themeFailed: false,
+    trackName: '',
 
     get slotLabel() { return SLOT_LABEL[this.slot] || ''; },
+    get qualityLabel() { return QUALITY_LABEL[this.quality] || '无损'; },
 
     init(opts) {
       this.volume = opts && typeof opts.volume === 'number' ? opts.volume : 0.45;
@@ -58,17 +69,17 @@
     /* ---------- 音量 ---------- */
     setVolume(v) {
       this.volume = Math.max(0, Math.min(1, v));
-      if (this.master) {
+      if (this.master && this.ctx) {
         this.master.gain.setTargetAtTime(this.volume * 0.5, this.ctx.currentTime, 0.2);
       }
       if (this.chapterEl) this.chapterEl.volume = this.volume;
+      if (this.themeEl) this.themeEl.volume = this.volume;
     },
 
     setQuality(q) {
       this.quality = q || 'lossless';
       if (this.lp && this.ctx) {
-        this.lp.frequency.setTargetAtTime(
-          QUALITY_CUT[this.quality] || 16000, this.ctx.currentTime, 0.15);
+        this.lp.frequency.setTargetAtTime(QUALITY_CUT[this.quality] || 16000, this.ctx.currentTime, 0.15);
       }
     },
 
@@ -107,7 +118,7 @@
       return this.ctx;
     },
 
-    /* ---------- 单音 ---------- */
+    /* ---------- 合成器 ---------- */
     tone(freq, when, dur, gain, type) {
       const ctx = this.ctx;
       const o = ctx.createOscillator();
@@ -125,21 +136,18 @@
       o.stop(when + dur + 0.1);
     },
 
-    /* ---------- 一小节 ---------- */
     bar() {
-      if (!this.playing || !this.ctx) return;
+      if (!this.playing || this.mode !== 'synth' || !this.ctx) return;
       const ctx = this.ctx;
       const now = ctx.currentTime + 0.05;
       const sc = SCALE[this.slot];
       const beat = 60 / TEMPO[this.slot];
       const barLen = beat * 4;
 
-      // 低音铺底
       const root = sc[0] / 2;
       this.tone(root, now, barLen * 1.1, 0.26, 'sine');
       this.tone(root * 1.5, now + 0.02, barLen * 0.9, 0.1, 'triangle');
 
-      // 琶音（每小节 6 个音，位置随机偏移以打破机械感）
       const seq = [0, 2, 4, 3, 1, 3];
       seq.forEach((n, i) => {
         const t = now + barLen * (i / seq.length) + (Math.random() * 0.02);
@@ -147,7 +155,6 @@
         this.tone(sc[n] * oct, t, beat * 1.6, 0.055 + Math.random() * 0.02, 'sine');
       });
 
-      // 高音点缀
       if (Math.random() > 0.35) {
         const n = Math.floor(Math.random() * sc.length);
         this.tone(sc[n] * 4, now + barLen * 0.6, beat * 2.2, 0.022, 'sine');
@@ -156,91 +163,128 @@
       this.timer = setTimeout(() => this.bar(), barLen * 1000 - 40);
     },
 
-    /* ---------- 控制 ---------- */
     startSynth() {
       this.ensureCtx();
-      if (!this.ctx) return;
+      if (!this.ctx) return false;
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      this.stopChapter();
+      this.mode = 'synth';
       this.playing = true;
+      this.trackName = `${SLOT_LABEL[this.slot]} · 氛围`;
       clearTimeout(this.timer);
       this.bar();
+      return true;
     },
 
     stopSynth() {
       clearTimeout(this.timer);
       this.timer = null;
       if (this.ctx && this.ctx.state === 'running') {
-        // 留出自然衰减，避免硬切
-        setTimeout(() => { if (!this.playing) this.ctx.suspend().catch(() => {}); }, 900);
+        setTimeout(() => {
+          if (!this.playing && this.mode !== 'synth') this.ctx.suspend().catch(() => {});
+        }, 900);
       }
     },
 
-    stopChapter() {
-      if (this.chapterEl) {
-        try { this.chapterEl.pause(); } catch (e) { /* 忽略 */ }
-      }
+    /* ---------- 音频元素 ---------- */
+    stopEls(keep) {
+      [this.chapterEl, this.themeEl].forEach((el) => {
+        if (el && el !== keep) {
+          try { el.pause(); } catch (e) { /* 忽略 */ }
+        }
+      });
     },
 
-    /** 播放某卷自带配乐 */
-    async playChapter(src, name) {
-      if (!this.enabled || !src) return false;
-      if (!this.chapterEl) {
-        this.chapterEl = new Audio();
-        this.chapterEl.loop = true;
-        this.chapterEl.preload = 'auto';
-        this.chapterEl.crossOrigin = 'anonymous';
-      }
-      if (this.chapterSrc === src && !this.chapterEl.paused) return true;
-      clearTimeout(this.timer);
-      this.playing = true;
-      if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
-      this.chapterSrc = src;
-      this.chapterEl.src = src;
-      this.chapterEl.volume = this.volume;
-      this.chapterEl.dataset.name = name || '';
+    async playEl(el, src, name, mode, loop) {
+      if (!el) return false;
+      el.loop = loop !== false;
+      el.volume = this.volume;
+      if (el.src !== src && el.getAttribute('src') !== src) el.src = src;
       try {
-        await this.chapterEl.play();
+        await el.play();
+        this.mode = mode;
+        this.playing = true;
+        this.trackName = name || '';
         return true;
       } catch (e) {
-        this.chapterSrc = '';
         return false;
       }
     },
 
+    /** 某卷自带配乐 */
+    async playChapter(src, name) {
+      if (!this.enabled || !src) return false;
+      if (!this.chapterEl) {
+        this.chapterEl = new Audio();
+        this.chapterEl.preload = 'auto';
+      }
+      if (this.mode === 'chapter' && this.chapterSrc === src && !this.chapterEl.paused) return true;
+      clearTimeout(this.timer);
+      if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+      this.stopEls(this.chapterEl);
+      this.chapterSrc = src;
+      const ok = await this.playEl(this.chapterEl, src, name || '本卷配乐', 'chapter');
+      if (!ok) this.chapterSrc = '';
+      return ok;
+    },
+
+    /** 活动页原声 */
+    async playTheme() {
+      if (!this.enabled || this.themeFailed) return false;
+      if (!this.themeEl) {
+        this.themeEl = new Audio();
+        this.themeEl.preload = 'auto';
+        this.themeEl.addEventListener('error', () => { this.themeFailed = true; });
+      }
+      if (this.mode === 'theme' && !this.themeEl.paused) return true;
+      clearTimeout(this.timer);
+      if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+      this.stopEls(this.themeEl);
+      const ok = await this.playEl(this.themeEl, THEME_SRC, THEME_NAME, 'theme');
+      if (!ok) this.themeFailed = true;
+      return ok;
+    },
+
+    /* ---------- 控制 ---------- */
     async play(opts) {
-      if (!this.enabled) return;
+      if (!this.enabled) return false;
       const slot = pickSlot();
       if (slot !== this.slot) this.slot = slot;
       if (opts && opts.chapterSrc) {
-        const ok = await this.playChapter(opts.chapterSrc, opts.chapterName);
-        if (ok) return;
+        if (await this.playChapter(opts.chapterSrc, opts.chapterName)) return true;
       }
-      this.startSynth();
+      if (await this.playTheme()) return true;
+      return this.startSynth();
     },
 
     pause() {
       this.playing = false;
-      this.stopChapter();
-      this.stopSynth();
+      this.mode = 'idle';
+      this.stopEls(null);
+      clearTimeout(this.timer);
+      this.timer = null;
+      if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
     },
 
-    resume() {
+    async resume() {
       if (!this.enabled) return;
       this.playing = true;
-      if (this.chapterSrc) {
-        this.chapterEl.play().catch(() => this.startSynth());
-      } else {
-        this.startSynth();
+      if (this.mode === 'chapter' && this.chapterEl) {
+        await this.chapterEl.play().catch(() => this.startSynth());
+        return;
       }
+      if (this.mode === 'theme' && this.themeEl) {
+        await this.themeEl.play().catch(() => this.startSynth());
+        return;
+      }
+      if (!(await this.playTheme())) this.startSynth();
     },
 
-    /** 时段变化时切换 */
+    /** 时段变化时切换（界面换肤；音乐层只有合成器需要重排） */
     applySlot(slot) {
       if (slot === this.slot) return;
       this.slot = slot;
       if (!this.playing) return;
-      if (this.chapterSrc) return; // 卷册配乐优先，不打断
+      if (this.mode === 'chapter' || this.mode === 'theme') return;
       clearTimeout(this.timer);
       this.startSynth();
     },

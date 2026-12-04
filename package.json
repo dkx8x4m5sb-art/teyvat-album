@@ -1,8 +1,8 @@
 {
   "name": "teyvat-album",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "提瓦特纪念册 · 原神设定集阅读器（非官方粉丝应用）",
+  "description": "果壳里的提瓦特 · 原神设定集阅读器（非官方粉丝应用）",
   "scripts": {
     "serve": "python3 -m http.server 5180 -d www",
     "add:ios": "cap add ios",
