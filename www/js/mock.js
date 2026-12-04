@@ -29,7 +29,8 @@
         volume: '壹',
         pageCount: 6,
         pages: blankPages(6),
-        cover: A('art-traveler-b.png'),
+        // 封面以接口 chapter_{id}_cover_1 为准；未登录时留空，不拿无关插画充数
+        cover: '',
         bgm: A('theme.mp3'),
         demo: true,
       },
@@ -42,7 +43,7 @@
         volume: '贰',
         pageCount: 5,
         pages: blankPages(5),
-        cover: A('art-paimon-a.png'),
+        cover: '',
         bgm: A('theme.mp3'),
         demo: true,
       },
