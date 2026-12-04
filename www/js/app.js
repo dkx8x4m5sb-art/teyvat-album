@@ -83,6 +83,7 @@
       <div class="face">
         <div class="face-title">${title}</div>
         <div class="face-en">${en}</div>
+        ${b.subtitle ? `<div class="face-sub">${b.subtitle}</div>` : ''}
         <div class="pic">
           ${cover ? `<img class="shot" src="${cover}" alt="" loading="lazy">` : '<span class="pic-ph"></span>'}
           <img class="frame" src="assets/card-frame.png" alt="">
@@ -266,6 +267,7 @@
     $('viewReader').scrollTop = 0;
     // 竖屏单页 / 横屏双页
     state.layout = window.innerWidth > window.innerHeight ? 'spread' : 'single';
+    rz.reset();
     renderPages(false);
     saveProgress(b, state.page);
     if (b.demo) toast('未登录：当前是空白页模板，登录后才会加载本书正文', 3600);
@@ -277,6 +279,7 @@
     document.body.classList.remove('is-reading');
     $('viewReader').classList.remove('is-active');
     $('viewShelf').classList.add('is-active');
+    rz.reset();
     state.book = null;
     if (state.settings.musicEnabled) Music.play({});
     updateContinue();
@@ -349,6 +352,11 @@
     apply() {
       $('lbImg').style.transform = `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})`;
       $('lbHint').style.opacity = this.scale > 1 ? '0' : '';
+      const tag = $('lbZoomTag');
+      if (tag) {
+        tag.textContent = Math.round(this.scale * 100) + '%';
+        tag.classList.toggle('is-on', this.scale > 1.02);
+      }
     },
 
     zoom(factor, cx, cy) {
@@ -374,62 +382,141 @@
       $('lightbox').setAttribute('aria-hidden', 'true');
     },
 
+    /**
+     * WKWebView 对多指 pointer events 支持不稳定（第二根手指常被系统手势吃掉），
+     * 这里统一改用 touch events：touchstart/touchmove 拿到的是真实的触点列表。
+     * 缩放锚点取双指中点，平移用「起点 + 位移」计算，避免累计误差。
+     */
     bind() {
       const stage = $('lbStage');
+      const img = $('lbImg');
+      let mode = 0;                 // 0 空闲 1 单指 2 双指
+      let startDist = 0, startScale = 1;
+      let baseTx = 0, baseTy = 0, sx = 0, sy = 0;
+      let moved = false, lastTap = 0;
+      let holdTimer = null;
 
-      stage.addEventListener('pointerdown', (e) => {
-        stage.setPointerCapture(e.pointerId);
-        this.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (this.pts.size === 2) {
-          const [a, b] = [...this.pts.values()];
-          this.startDist = Math.hypot(a.x - b.x, a.y - b.y);
-          this.startScale = this.scale;
-          this.dragging = false;
-        } else if (this.pts.size === 1) {
-          this.startX = e.clientX - this.tx;
-          this.startY = e.clientY - this.ty;
-          this.dragging = this.scale > 1;
+      const rel = (t) => {
+        const r = stage.getBoundingClientRect();
+        return { x: t.clientX - r.left - r.width / 2, y: t.clientY - r.top - r.height / 2 };
+      };
+
+      const limit = () => {
+        const r = stage.getBoundingClientRect();
+        const iw = img.clientWidth * this.scale;
+        const ih = img.clientHeight * this.scale;
+        return {
+          x: Math.max(0, (iw - r.width) / 2),
+          y: Math.max(0, (ih - r.height) / 2),
+        };
+      };
+
+      const settle = () => {
+        const m = limit();
+        this.tx = clamp(this.tx, -m.x, m.x);
+        this.ty = clamp(this.ty, -m.y, m.y);
+        this.apply();
+      };
+
+      const clearHold = () => { clearTimeout(holdTimer); holdTimer = null; };
+
+      stage.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 2) {
+          clearHold();
+          const [a, b] = e.touches;
+          const ra = rel(a), rb = rel(b);
+          startDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+          startScale = this.scale;
+          baseTx = this.tx; baseTy = this.ty;
+          this._mid = { x: (ra.x + rb.x) / 2, y: (ra.y + rb.y) / 2 };
+          this._baseTx = baseTx; this._baseTy = baseTy;
+          mode = 2; moved = true;
+          $('lbImg').style.transition = 'none';
+          if (e.cancelable) e.preventDefault();
+          return;
         }
-      });
-
-      stage.addEventListener('pointermove', (e) => {
-        if (!this.pts.has(e.pointerId)) return;
-        this.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-        if (this.pts.size === 2 && this.startDist) {
-          const [a, b] = [...this.pts.values()];
-          const d = Math.hypot(a.x - b.x, a.y - b.y);
-          const next = clamp(this.startScale * (d / this.startDist), 1, 6);
-          const r = $('lbStage').getBoundingClientRect();
-          this.zoom(next / this.scale, (a.x + b.x) / 2, (a.y + b.y) / 2);
-          this.apply();
-        } else if (this.pts.size === 1 && this.dragging) {
-          const r = stage.getBoundingClientRect();
-          const maxX = (r.width * (this.scale - 1)) / 2 + 40;
-          const maxY = (r.height * (this.scale - 1)) / 2 + 40;
-          this.tx = clamp(e.clientX - this.startX, -maxX, maxX);
-          this.ty = clamp(e.clientY - this.startY, -maxY, maxY);
-          this.apply();
+        if (e.touches.length === 1) {
+          const p = rel(e.touches[0]);
+          sx = p.x; sy = p.y; baseTx = this.tx; baseTy = this.ty;
+          mode = 1; moved = false;
+          // 长按 520ms 且未移动时，弹自己的动作表（系统菜单已被 CSS 关闭）
+          clearHold();
+          holdTimer = setTimeout(() => {
+            if (mode === 1 && !moved && this.scale <= 1.02) {
+              openHold(this.i);
+              holdTimer = null;
+            }
+          }, 520);
         }
-      });
+      }, { passive: false });
+
+      stage.addEventListener('touchmove', (e) => {
+        if (mode === 2 && e.touches.length === 2) {
+          const [a, b] = e.touches;
+          const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+          const next = clamp(startScale * (d / startDist), 1, 6);
+          const ra = rel(a), rb = rel(b);
+          const mid = { x: (ra.x + rb.x) / 2, y: (ra.y + rb.y) / 2 };
+          const k = next / startScale;
+          this.scale = next;
+          this.tx = mid.x - (this._mid.x - this._baseTx) * k;
+          this.ty = mid.y - (this._mid.y - this._baseTy) * k;
+          if (this.scale <= 1.001) { this.scale = 1; this.tx = 0; this.ty = 0; }
+          this.apply();
+          if (e.cancelable) e.preventDefault();
+          return;
+        }
+        if (mode === 1) {
+          const p = rel(e.touches[0]);
+          const dx = p.x - sx, dy = p.y - sy;
+          if (!moved && Math.abs(dx) + Math.abs(dy) > 6) { moved = true; clearHold(); }
+          if (this.scale > 1) {
+            this.tx = baseTx + dx;
+            this.ty = baseTy + dy;
+            this.apply();
+          } else if (moved && (Math.abs(dx) > 46 || Math.abs(dy) > 46)) {
+            // 未放大时左右滑动切图
+            if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+              mode = 0;
+              if (dx < 0) this.next(); else this.prev();
+            }
+          }
+          if (e.cancelable) e.preventDefault();
+        }
+      }, { passive: false });
 
       const up = (e) => {
-        const wasSingle = this.pts.size === 1;
-        this.pts.delete(e.pointerId);
-        if (this.pts.size < 2) this.startDist = 0;
-        if (wasSingle && !this.dragging) {
-          const now = Date.now();
-          if (now - this.lastTap < 280) {
-            this.zoom(this.scale > 1 ? 0.001 : 2.2, e.clientX, e.clientY);
-            this.lastTap = 0;
-          } else {
-            this.lastTap = now;
+        clearHold();
+        if (mode === 2) {
+          if (e.touches.length < 2) {
+            mode = this.scale > 1 ? 1 : 0;
+            if (mode === 1) {
+              const t = e.touches[0];
+              const p = rel(t);
+              sx = p.x; sy = p.y; baseTx = this.tx; baseTy = this.ty;
+            }
           }
+          settle();
+          return;
         }
-        if (this.pts.size === 0) this.dragging = false;
+        if (mode === 1) {
+          if (!moved) {
+            const now = Date.now();
+            if (now - lastTap < 280) {
+              $('lbImg').style.transition = '';
+              this.zoom(this.scale > 1 ? 0.001 : 2.4, e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+              lastTap = 0;
+            } else {
+              lastTap = now;
+            }
+          }
+          settle();
+          mode = 0;
+        }
       };
-      stage.addEventListener('pointerup', up);
-      stage.addEventListener('pointercancel', up);
+      stage.addEventListener('touchend', up);
+      stage.addEventListener('touchcancel', up);
+
       on(stage, 'wheel', (e) => {
         e.preventDefault();
         this.zoom(e.deltaY < 0 ? 1.12 : 0.89, e.clientX, e.clientY);
@@ -445,71 +532,324 @@
   };
 
   /* ---------------- 保存 ---------------- */
-  async function saveCurrent() {
-    const p = lb.pages[lb.i];
-    const b = state.book || (state.books[0] || {});
-    if (!p) return;
+  function mimeOf(path) {
+    const m = String(path || '').toLowerCase().match(/\.([a-z0-9]+)(?:\?|$)/);
+    const ext = m ? m[1] : 'jpg';
+    if (ext === 'png') return 'image/png';
+    if (ext === 'webp') return 'image/webp';
+    if (ext === 'gif') return 'image/gif';
+    if (ext === 'heic') return 'image/heic';
+    return 'image/jpeg';
+  }
+
+  /**
+   * 统一把一页变成 data URL。
+   * 优先读本地缓存文件（离线可用、不耗流量），没有再从官方 CDN 取。
+   * 走 data URL 而不是文件路径，是为了避开 Capacitor 的 DATA / DOCUMENTS 目录映射差异，
+   * iOS 与 Android 用同一份入参。
+   */
+  async function pageDataUrl(p) {
+    if (!p) throw new Error('页面不存在');
+    let b64 = '';
+    let mime = 'image/jpeg';
+    if (p.file) {
+      mime = mimeOf(p.file);
+      b64 = (await B.fs.readBase64(p.file)) || '';
+    }
+    if (!b64 && p.url) {
+      const r = await B.fetchBinary(p.url);
+      b64 = r.b64;
+      mime = r.mime || mime;
+    }
+    if (!b64) throw new Error('原图读取失败');
+    return `data:${mime};base64,${b64}`;
+  }
+
+  async function savePageIndex(i) {
+    const b = state.book || {};
+    const p = (b.pages || [])[i] || lb.pages[i];
+    if (!p) { toast('这一页还没有内容'); return false; }
+    const name = `提瓦特-${b.title || '设定集'}-${String(i + 1).padStart(3, '0')}`;
+
     if (!B.isNative) {
+      const url = pageSrc(p);
+      if (!url) { toast('这一页还没有可保存的原图'); return false; }
       const a = document.createElement('a');
-      a.href = pageSrc(p);
-      a.download = `${b.title || 'page'}-${String(lb.i + 1).padStart(3, '0')}.png`;
+      a.href = url;
+      a.download = name + '.jpg';
       a.target = '_blank';
+      a.rel = 'noopener';
       a.click();
       toast('已开始下载（浏览器）');
-      return;
+      return true;
     }
-    toast('正在保存原图…');
-    const r = await Library.savePages(b, [lb.i]);
-    if (r && r.ok) {
-      toast('原图已导出，可在分享面板里存到相册');
-      if (r.paths && r.paths[0]) B.shareFile(r.paths[0], '保存图片');
-    } else {
-      toast('保存失败：' + ((r && r.message) || '未知错误'));
+
+    toast('正在保存原图…', 6000);
+    try {
+      const dataUrl = await pageDataUrl(p);
+      const r = await B.saveImage({ dataUrl, name });
+      if (r && r.ok) {
+        toast('已保存到相册', 2200);
+        return true;
+      }
+      const reason = (r && r.reason) || '';
+      if (reason === 'DENIED') toast('没有相册权限：请到 设置 → 隐私与安全性 → 照片 里允许本应用添加照片', 5200);
+      else if (reason === 'DECODE') toast('原图解码失败，换一页试试', 3200);
+      else toast('保存失败：' + ((r && r.message) || '未知错误'), 3600);
+      return false;
+    } catch (e) {
+      toast('保存失败：' + ((e && e.message) || '读取原图出错'), 3600);
+      return false;
     }
   }
 
+  function saveCurrent() {
+    return savePageIndex(lb.i);
+  }
+
+  function exportPage() {
+    const b = state.book;
+    if (!b) return;
+    const spread = isSpread();
+    const i = state.page;
+    if (spread) {
+      // 双页时把当前跨页两张都存下来
+      savePageIndex(i).then((ok) => { if (ok) setTimeout(() => savePageIndex(i + 1), 420); });
+    } else {
+      savePageIndex(i);
+    }
+  }
+
+  /* ---------------- 长按动作表 ---------------- */
+  let holdIndex = 0;
+
+  function openHold(i) {
+    const b = state.book;
+    if (!b || !b.pages || !b.pages[i]) return;
+    holdIndex = i;
+    $('holdTitle').textContent = `第 ${i + 1} 页`;
+    $('holdSub').textContent = b.title || '';
+    $('holdMask').classList.add('is-open');
+    $('holdMenu').classList.add('is-open');
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* 忽略 */ } }
+  }
+
+  function closeHold() {
+    $('holdMask').classList.remove('is-open');
+    $('holdMenu').classList.remove('is-open');
+  }
+
+  function bindHold() {
+    on($('holdMask'), 'click', closeHold);
+    on($('holdCancel'), 'click', closeHold);
+    on($('holdSave'), 'click', async () => {
+      closeHold();
+      await savePageIndex(holdIndex);
+    });
+    on($('holdShare'), 'click', async () => {
+      const b = state.book;
+      const p = b && b.pages && b.pages[holdIndex];
+      closeHold();
+      if (!p) return;
+      if (!B.isNative) { savePageIndex(holdIndex); return; }
+      const r = await Library.savePages(b, [holdIndex]);
+      if (r && r.ok && r.paths[0]) B.shareFile(r.paths[0], '分享原图');
+      else toast('分享失败：原图还没落地', 3200);
+    });
+  }
+
   /* ---------------- 阅读器手势 ---------------- */
+  /**
+   * 阅读页缩放。transform 只作用在 .pages 上，不碰外层布局，
+   * 因此翻页、页码、热区都不受影响。缩放上限 4 倍，够看清小字又不至于糊。
+   */
+  const rz = {
+    scale: 1, tx: 0, ty: 0, max: 4,
+    apply() {
+      const el = $('pages');
+      if (el) el.style.transform = `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})`;
+    },
+    reset() {
+      this.scale = 1; this.tx = 0; this.ty = 0;
+      this.apply();
+    },
+    zoomAt(next, mx, my) {
+      next = clamp(next, 1, this.max);
+      const k = next / this.scale;
+      this.tx = mx - (mx - this.tx) * k;
+      this.ty = my - (my - this.ty) * k;
+      this.scale = next;
+      if (next <= 1.001) { this.scale = 1; this.tx = 0; this.ty = 0; }
+      this.apply();
+    },
+  };
+
   function bindReaderGestures() {
     const body = $('readerBody');
-    let sx = 0, sy = 0, tracking = false, moved = false;
+    if (!body) return;
 
-    on(body, 'touchstart', (e) => {
-      if (e.touches.length !== 1) { tracking = false; return; }
-      tracking = true; moved = false;
-      sx = e.touches[0].clientX;
-      sy = e.touches[0].clientY;
-    }, { passive: true });
+    let mode = 0;                 // 0 空闲 1 单指 2 双指
+    let sx = 0, sy = 0, baseTx = 0, baseTy = 0;
+    let startDist = 0, startScale = 1;
+    let anchor = null, baseAx = 0, baseAy = 0;
+    let moved = false, lastTap = 0, holdTimer = null, tapTimer = null;
 
-    on(body, 'touchmove', (e) => {
-      if (!tracking) return;
-      const dx = e.touches[0].clientX - sx;
-      const dy = e.touches[0].clientY - sy;
-      if (Math.abs(dx) > 12 || Math.abs(dy) > 12) moved = true;
-    }, { passive: true });
+    const rel = (t) => {
+      const r = body.getBoundingClientRect();
+      return { x: t.clientX - r.left - r.width / 2, y: t.clientY - r.top - r.height / 2 };
+    };
 
-    on(body, 'touchend', (e) => {
-      if (!tracking) return;
-      tracking = false;
+    const settle = () => {
+      const r = body.getBoundingClientRect();
+      const mx = Math.max(0, (r.width * (rz.scale - 1)) / 2);
+      const my = Math.max(0, (r.height * (rz.scale - 1)) / 2);
+      rz.tx = clamp(rz.tx, -mx, mx);
+      rz.ty = clamp(rz.ty, -my, my);
+      rz.apply();
+    };
+
+    const clearHold = () => { clearTimeout(holdTimer); holdTimer = null; };
+
+    const onImage = (t) => {
+      let n = t;
+      while (n && n !== body) {
+        if (n.tagName === 'IMG') return true;
+        n = n.parentNode;
+      }
+      return false;
+    };
+
+    body.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        clearHold();
+        clearTimeout(tapTimer);
+        const [a, b] = e.touches;
+        const ra = rel(a), rb = rel(b);
+        startDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+        startScale = rz.scale;
+        anchor = { x: (ra.x + rb.x) / 2, y: (ra.y + rb.y) / 2 };
+        baseAx = rz.tx; baseAy = rz.ty;
+        mode = 2; moved = true;
+        $('pages').classList.add('is-gesture');
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      if (e.touches.length === 1) {
+        const t = e.touches[0];
+        const p = rel(t);
+        sx = p.x; sy = p.y; baseTx = rz.tx; baseTy = rz.ty;
+        mode = 1; moved = false;
+        clearHold();
+        // 只在图片上、且未放大时长按，才唤出保存动作表
+        if (onImage(t.target) && rz.scale <= 1.02) {
+          holdTimer = setTimeout(() => {
+            if (mode === 1 && !moved) openHold(state.page);
+            holdTimer = null;
+          }, 520);
+        }
+      }
+    }, { passive: false });
+
+    body.addEventListener('touchmove', (e) => {
+      if (mode === 2 && e.touches.length === 2) {
+        const [a, b] = e.touches;
+        const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        const next = clamp(startScale * (d / startDist), 1, rz.max);
+        const ra = rel(a), rb = rel(b);
+        const mid = { x: (ra.x + rb.x) / 2, y: (ra.y + rb.y) / 2 };
+        const k = next / startScale;
+        rz.scale = next;
+        rz.tx = mid.x - (anchor.x - baseAx) * k;
+        rz.ty = mid.y - (anchor.y - baseAy) * k;
+        if (next <= 1.001) { rz.scale = 1; rz.tx = 0; rz.ty = 0; }
+        rz.apply();
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      if (mode === 1) {
+        const p = rel(e.touches[0]);
+        const dx = p.x - sx, dy = p.y - sy;
+        if (!moved && Math.abs(dx) + Math.abs(dy) > 6) { moved = true; clearHold(); }
+        if (rz.scale > 1) {
+          rz.tx = baseTx + dx;
+          rz.ty = baseTy + dy;
+          rz.apply();
+          if (e.cancelable) e.preventDefault();
+        }
+      }
+    }, { passive: false });
+
+    const up = (e) => {
+      clearHold();
+      if (mode === 2) {
+        if (e.touches.length < 2) {
+          if (rz.scale > 1.02) {
+            mode = 1;
+            const t = e.touches[0];
+            if (t) {
+              const p = rel(t);
+              sx = p.x; sy = p.y; baseTx = rz.tx; baseTy = rz.ty;
+            }
+          } else {
+            rz.reset();
+            mode = 0;
+          }
+        }
+        settle();
+        $('pages').classList.remove('is-gesture');
+        return;
+      }
+      if (mode !== 1) return;
+
       const t = e.changedTouches[0];
-      const dx = t.clientX - sx;
-      const dy = t.clientY - sy;
-      if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      const rect = body.getBoundingClientRect();
+      const px = t.clientX - rect.left - rect.width / 2;
+      const py = t.clientY - rect.top - rect.height / 2;
+      const dx = px - sx;
+      const dy = py - sy;
+      mode = 0;
+
+      // 已放大：拖动后不触发翻页/点开
+      if (rz.scale > 1.02) {
+        settle();
+        // 拖到边缘外再松手，回弹
+        return;
+      }
+
+      if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        clearTimeout(tapTimer);
         step(dx < 0 ? 1 : -1);
         return;
       }
       if (moved) return;
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+
+      // 单击：延时，给双击留出判定窗口
+      const now = Date.now();
+      if (now - lastTap < 280) {
+        lastTap = 0;
+        clearTimeout(tapTimer);
+        const p = rel(t);
+        rz.zoomAt(2.4, p.x, p.y);
+        return;
+      }
+      lastTap = now;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => {
         const rect = body.getBoundingClientRect();
         const x = t.clientX - rect.left;
-        if (x > rect.width * 0.28 && x < rect.width * 0.72) {
-          const img = (t.clientX < rect.left + rect.width / 2) ? $('pageL').querySelector('img') : $('pageR').querySelector('img');
+        if (x > rect.width * 0.24 && x < rect.width * 0.76) {
+          const img = (t.clientX < rect.left + rect.width / 2)
+            ? $('pageL').querySelector('img')
+            : $('pageR').querySelector('img');
           const idx = Number(img && img.dataset.index);
           if (!Number.isNaN(idx) && state.book && state.book.pages[idx]) {
             lb.show(state.book.pages, idx);
           }
         }
-      }
-    }, { passive: true });
+      }, 250);
+    };
+    body.addEventListener('touchend', up);
+    body.addEventListener('touchcancel', up);
 
     // 桌面端：滚轮翻页（预览用）
     on(body, 'wheel', (e) => {
@@ -732,6 +1072,16 @@
 
   /* ---------------- 绑定 ---------------- */
   function bindUI() {
+    // 关掉系统长按菜单：iOS 的「存储到照片」在缺权限描述时会直接杀进程，
+    // 统一改由自定义动作表接管。CSS 的 -webkit-touch-callout 只关气泡，
+    // WKWebView 仍可能派发 contextmenu，这里再拦一道。
+    document.addEventListener('contextmenu', (e) => {
+      if (e.target && e.target.tagName === 'IMG') e.preventDefault();
+    });
+    document.addEventListener('dragstart', (e) => {
+      if (e.target && e.target.tagName === 'IMG') e.preventDefault();
+    });
+
     // 顶栏
     on($('btnSync'), 'click', () => doSync());
     on($('btnSyncHero'), 'click', () => doSync());
@@ -770,7 +1120,11 @@
     on($('btnBack'), 'click', closeBook);
     on($('btnPrev'), 'click', () => step(-1));
     on($('btnNext'), 'click', () => step(1));
-    on($('btnExport'), 'click', exportWholeBook);
+    on($('btnExport'), 'click', exportPage);
+    on($('btnFit'), 'click', () => {
+      if (rz.scale > 1.02) { rz.reset(); toast('已恢复适应屏幕'); }
+      else { rz.zoomAt(2, 0, 0); toast('已放大到 200%，双指可继续缩放'); }
+    });
     on($('btnLayout'), 'click', () => {
       state.layout = state.layout === 'single' ? 'spread' : 'single';
       state.manualLayout = true;
@@ -839,6 +1193,7 @@
     });
 
     lb.bind();
+    bindHold();
     bindReaderGestures();
   }
 

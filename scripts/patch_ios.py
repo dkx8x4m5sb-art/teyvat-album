@@ -48,11 +48,16 @@ def main() -> int:
         print("已注入过，跳过")
         return 0
 
-    if "import WebKit" not in src:
-        if "import Capacitor" not in src:
-            print("AppDelegate 里找不到 import Capacitor，模板可能变了")
-            return 1
-        src = src.replace("import Capacitor", "import Capacitor\nimport WebKit", 1)
+    if "import Capacitor" not in src:
+        print("AppDelegate 里找不到 import Capacitor，模板可能变了")
+        return 1
+
+    # 插件源码里的 import 会被整体剥掉（同一文件只能有一个 import 区），
+    # 所以这里要把它依赖的框架补回 AppDelegate 顶部。
+    # Photos 用于 saveImage 写相册，UIKit 用于 UIImage 解码。
+    needed = [i for i in ("import WebKit", "import Photos", "import UIKit") if i not in src]
+    if needed:
+        src = src.replace("import Capacitor", "import Capacitor\n" + "\n".join(needed), 1)
 
     if ANCHOR not in src:
         print("AppDelegate 里找不到注入锚点，模板可能变了")

@@ -52,7 +52,7 @@
           <div class="shelf-titles">
             <p class="shelf-kicker">果壳里的提瓦特</p>
             <h2>纪念册</h2>
-            <p><span id="bookCount">0</span> 卷 · <span id="syncState">等待同步</span></p>
+            <p class="shelf-meta"><span id="bookCount">0</span> 卷 · <span id="syncState">等待同步</span></p>
           </div>
           <div class="shelf-tools"></div>
         </div>
@@ -92,7 +92,10 @@
           <i id="readerMeta">—</i>
         </div>
         <div class="reader-actions">
-          <button class="ring sm" id="btnExport" aria-label="下载本卷">
+          <button class="ring sm" id="btnFit" aria-label="适应屏幕">
+            <svg viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15"/></svg>
+          </button>
+          <button class="ring sm" id="btnExport" aria-label="保存本页">
             <svg viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5M4.5 19.5h15"/></svg>
           </button>
           <button class="ring sm" id="btnLayout" aria-label="单双页">
@@ -105,9 +108,11 @@
         <button class="edge edge-l" id="btnPrev" aria-label="上一页">
           <svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg>
         </button>
-        <div class="pages" id="pages">
-          <figure class="page" id="pageL"><img alt=""><span class="page-ghost">·</span></figure>
-          <figure class="page" id="pageR"><img alt=""><span class="page-ghost">·</span></figure>
+        <div class="reader-zoom" id="readerZoom">
+          <div class="pages" id="pages">
+            <figure class="page" id="pageL"><img alt=""><span class="page-ghost">·</span></figure>
+            <figure class="page" id="pageR"><img alt=""><span class="page-ghost">·</span></figure>
+          </div>
         </div>
         <button class="edge edge-r" id="btnNext" aria-label="下一页">
           <svg viewBox="0 0 24 24"><path d="M9 4l8 8-8 8"/></svg>
@@ -146,6 +151,26 @@
   <div class="lb-hint" id="lbHint">双指捏合缩放 · 双击放大</div>
   <button class="edge edge-l" id="lbPrev" aria-label="上一张"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
   <button class="edge edge-r" id="lbNext" aria-label="下一张"><svg viewBox="0 0 24 24"><path d="M9 4l8 8-8 8"/></svg></button>
+  <div class="lb-zoomtag" id="lbZoomTag">100%</div>
+</div>
+
+<!-- ================= 长按动作表 ================= -->
+<div class="hold-mask" id="holdMask"></div>
+<div class="hold" id="holdMenu" role="dialog" aria-modal="true" aria-labelledby="holdTitle">
+  <div class="hold-grip"></div>
+  <div class="hold-head">
+    <b id="holdTitle">第 1 页</b>
+    <span id="holdSub">选择要执行的操作</span>
+  </div>
+  <button class="hold-item" id="holdSave">
+    <svg viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5M4.5 19.5h15"/></svg>
+    <span>保存到相册</span>
+  </button>
+  <button class="hold-item" id="holdShare">
+    <svg viewBox="0 0 24 24"><path d="M12 15V3.5M8 7l4-3.5L16 7"/><path d="M5 12v7.5h14V12"/></svg>
+    <span>分享原图</span>
+  </button>
+  <button class="hold-item ghost" id="holdCancel">取消</button>
 </div>
 
 <!-- ================= 设置 ================= -->
@@ -245,7 +270,7 @@
 
       <div class="sect">
         <div class="sect-title">关于</div>
-        <p class="about">果壳里的提瓦特 <span id="appVer">0.2.0</span><br>
+        <p class="about">果壳里的提瓦特 <span id="appVer">0.3.0</span><br>
         粉丝自制，非官方应用，不参与任何盈利。<br>
         活动美术、设定集内容与音乐版权归米哈游（miHoYo / HoYoverse）所有，遵循米哈游同人创作约定使用，仅供个人阅读与欣赏，请勿二次分发或商用。</p>
       </div>

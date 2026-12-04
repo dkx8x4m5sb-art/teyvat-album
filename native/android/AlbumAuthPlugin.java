@@ -1,10 +1,16 @@
 package com.teyvat.album;
 
 import android.app.Dialog;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -151,6 +157,61 @@ public class AlbumAuthPlugin extends Plugin {
         } catch (Exception ignored) {
         }
         call.resolve();
+    }
+
+    /**
+     * 保存 data URL 到系统相册（Pictures/TeyvatAlbum）。
+     * 走 MediaStore 而不是直接写文件：Android 10 起分区存储不允许随便往外部目录丢文件，
+     * 而且在相册里能被立即索引到。API 29 以下需要 WRITE_EXTERNAL_STORAGE（Manifest 已声明）。
+     */
+    @PluginMethod
+    public void saveImage(PluginCall call) {
+        String dataUrl = call.getString("dataUrl");
+        String name = call.getString("name", "TeyvatAlbum");
+        if (dataUrl == null || dataUrl.isEmpty()) {
+            call.reject("EMPTY_IMAGE");
+            return;
+        }
+        int comma = dataUrl.indexOf(',');
+        if (comma < 0) {
+            call.reject("BAD_DATA_URL");
+            return;
+        }
+        ContentResolver cr = getContext().getContentResolver();
+        try {
+            byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".jpg");
+            v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            if (Build.VERSION.SDK_INT >= 29) {
+                v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/TeyvatAlbum");
+                v.put(MediaStore.Images.Media.IS_PENDING, 1);
+            }
+            Uri uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) {
+                call.reject("WRITE_FAILED: insert returned null");
+                return;
+            }
+            java.io.OutputStream os = cr.openOutputStream(uri);
+            if (os == null) {
+                call.reject("WRITE_FAILED: no output stream");
+                return;
+            }
+            os.write(bytes);
+            os.flush();
+            os.close();
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Images.Media.IS_PENDING, 0);
+                cr.update(uri, done, null, null);
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("name", name);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("WRITE_FAILED: " + e.getMessage());
+        }
     }
 
     // ---- 内部 ----

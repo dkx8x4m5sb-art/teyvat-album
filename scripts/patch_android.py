@@ -111,6 +111,16 @@ def free_orientation() -> int:
 
     s = re.sub(r'android:configChanges="([^"]*)"', clean, s)
 
+    # 保存到相册：API 28 及以下需要写外部存储；29+ 走 MediaStore 分区存储，无需权限
+    if "WRITE_EXTERNAL_STORAGE" not in s and "<application" in s:
+        s = s.replace(
+            "<application",
+            '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" '
+            'android:maxSdkVersion="28" />\n    <application',
+            1,
+        )
+        print("Manifest 已补充相册写入权限")
+
     if s != before:
         with open(MANIFEST, "w", encoding="utf-8") as f:
             f.write(s)

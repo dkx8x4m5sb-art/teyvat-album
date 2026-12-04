@@ -271,6 +271,28 @@
     },
   };
 
+  /* ---------------- 相册 ----------------
+     写入相册必须走原生：WKWebView 的图片长按菜单在缺少
+     NSPhotoLibraryAddUsageDescription 时会被系统直接杀进程，
+     这里统一换成插件内的 PHPhotoLibrary（iOS）/ MediaStore（Android）。 */
+  async function saveImage(opts) {
+    const { dataUrl, name } = opts || {};
+    const p = plug('AlbumAuth');
+    if (!p || typeof p.saveImage !== 'function') {
+      return { ok: false, reason: 'UNSUPPORTED', message: '当前原生层不支持写入相册' };
+    }
+    try {
+      const r = await p.saveImage({ dataUrl, name });
+      return Object.assign({ ok: true }, r || {});
+    } catch (e) {
+      const msg = String((e && e.message) || e || '');
+      let reason = 'ERROR';
+      if (/DENIED|not authorized|权限/i.test(msg)) reason = 'DENIED';
+      else if (/DECODE|data url/i.test(msg)) reason = 'DECODE';
+      return { ok: false, reason, message: msg };
+    }
+  }
+
   /* ---------------- 其他 ---------------- */
   async function openExternal(url) {
     if (!/^https?:\/\//i.test(String(url))) return;
@@ -332,6 +354,7 @@
     fetchBinary,
     fs,
     auth,
+    saveImage,
     openExternal,
     orientation,
     shareFile,

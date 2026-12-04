@@ -6,6 +6,15 @@
 
 ---
 
+## v0.3 变更
+
+- **界面按《原神 H5 网页活动美术设计规范（非官方研究版）》重建**：色彩（深色底 #D3BC8E / #FFCC33 强调 / #4A5366 浅底文字）、字号层级（34/22/17/15/13/11.5）、间距刻度（8/12/16/24/32）、触控 ≥44px、安全区、按钮五态、弹层与按压动效，并支持 `prefers-reduced-motion`。
+- **缩放**：阅读页与全屏查看器都改为 touch events 实现双指捏合（1–4 倍 / 1–6 倍）、双击放大、单指拖动；顶部新增「适应/放大」按钮。原先用 pointer events，在 WKWebView 下第二根手指常被系统手势截走，所以按了没反应。
+- **保存到相册闪退修复**：根因是 `Info.plist` 缺 `NSPhotoLibraryAddUsageDescription`——WKWebView 系统菜单「存储到照片」在写入瞬间会被系统直接杀掉进程。现在补了权限文案，并关掉系统长按菜单，改为自定义动作表 + 原生 `saveImage`（iOS `PHPhotoLibrary`、Android `MediaStore`），失败会区分「无权限 / 解码失败 / 写入失败」。
+- 素材来源与授权见 [`docs/asset-sources.md`](docs/asset-sources.md)。
+
+---
+
 ## 一、设计原则：只用官方原图
 
 上一版的界面纹样是自己画的 SVG，这一版全部换成了活动页下发的原图——没有一处自绘插画、自绘花纹。

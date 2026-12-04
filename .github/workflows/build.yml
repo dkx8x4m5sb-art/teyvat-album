@@ -55,9 +55,14 @@ jobs:
           d.setdefault('NSAppTransportSecurity', {})
           d['NSAppTransportSecurity']['NSAllowsArbitraryLoads'] = False
 
+          # 相册写入权限文案。缺 NSPhotoLibraryAddUsageDescription 时，
+          # 任何写入相册的调用都会被系统直接杀进程（表现为「点保存就闪退」）。
+          d['NSPhotoLibraryAddUsageDescription'] = '用于把设定集页面保存到你的相册。'
+          d['NSPhotoLibraryUsageDescription'] = '用于在保存或分享设定集页面时访问照片。'
+
           with open(p, 'wb') as f:
               plistlib.dump(d, f)
-          print('orientation patched')
+          print('orientation + photo usage patched')
           PY
 
       - name: 同步 Web 资源

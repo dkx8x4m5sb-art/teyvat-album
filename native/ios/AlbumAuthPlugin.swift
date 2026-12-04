@@ -1,6 +1,8 @@
 import Foundation
 import Capacitor
 import WebKit
+import Photos
+import UIKit
 
 /**
  * AlbumAuth —— 应用内登录通道
@@ -26,7 +28,8 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "probe", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "probe", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveImage", returnType: CAPPluginReturnPromise)
     ]
 
     private var pendingCall: CAPPluginCall?
@@ -281,6 +284,79 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
                 self.probeCall = nil
                 self.probeWeb?.removeFromSuperview()
                 self.probeWeb = nil
+            }
+        }
+    }
+
+    // MARK: - 保存到相册
+    //
+    // 为什么不用 WKWebView 自带的长按「存储到照片」：
+    //   1. 缺 NSPhotoLibraryAddUsageDescription 时，系统会在写入那一刻直接杀掉进程
+    //      （不是抛异常，是 crash，JS 侧完全看不到），这就是「点保存就闪退」的原因；
+    //   2. 该菜单依赖 WebKit 内部实现，拿不到成功/失败结果，也没法提示权限被拒。
+    // 这里改为显式走 PHPhotoLibrary，失败原因可以逐条回传。
+    @objc func saveImage(_ call: CAPPluginCall) {
+        guard let dataUrl = call.getString("dataUrl"), !dataUrl.isEmpty else {
+            call.reject("EMPTY_IMAGE")
+            return
+        }
+        guard let comma = dataUrl.firstIndex(of: ",") else {
+            call.reject("BAD_DATA_URL")
+            return
+        }
+        let b64 = String(dataUrl[dataUrl.index(after: comma)...])
+        guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
+              let image = UIImage(data: data) else {
+            call.reject("DECODE_FAILED")
+            return
+        }
+        let name = call.getString("name") ?? "TeyvatAlbum"
+
+        let write: () -> Void = {
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }) { ok, err in
+                DispatchQueue.main.async {
+                    if ok {
+                        call.resolve(["ok": true, "name": name])
+                    } else {
+                        call.reject("WRITE_FAILED: " + (err?.localizedDescription ?? "unknown"))
+                    }
+                }
+            }
+        }
+
+        // 工程 deployment target 是 iOS 13，addOnly 授权枚举是 iOS 14 才有的，
+        // 必须分两条路走，否则编译期就会报 availability 错误。
+        if #available(iOS 14, *) {
+            let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+            switch status {
+            case .authorized, .limited:
+                write()
+            case .notDetermined:
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { s in
+                    DispatchQueue.main.async {
+                        if s == .authorized || s == .limited { write() }
+                        else { call.reject("PHOTO_DENIED") }
+                    }
+                }
+            default:
+                call.reject("PHOTO_DENIED")
+            }
+        } else {
+            let status = PHPhotoLibrary.authorizationStatus()
+            switch status {
+            case .authorized:
+                write()
+            case .notDetermined:
+                PHPhotoLibrary.requestAuthorization { s in
+                    DispatchQueue.main.async {
+                        if s == .authorized { write() }
+                        else { call.reject("PHOTO_DENIED") }
+                    }
+                }
+            default:
+                call.reject("PHOTO_DENIED")
             }
         }
     }
