@@ -38,6 +38,60 @@
     return undefined;
   }
 
+  /* ---------------- 资源地址归一化 ----------------
+     接口里的图片地址有三种写法：完整 URL、协议相对（//webstatic...）、
+     站内绝对路径（/ys/event/...）。后两种在 capacitor://localhost 下会被
+     解析到 app 自己的虚拟域，结果是 404 + WebKit 的破图图标。
+     统一补成绝对地址，顺便剥掉 CDN 的缩略参数，保证拿到的是原图。 */
+
+  const EVENT_ORIGIN = 'https://act.mihoyo.com';
+  const EVENT_DIR = '/ys/event/e20261204album/';
+
+  /** 只剥离明确表示「缩放/压缩」的查询参数，路径里的 @2x 之类命名保持原样 */
+  function hiRes(url) {
+    const u = String(url || '');
+    if (!u || u.indexOf('?') < 0) return u;
+    const [base, query] = u.split('?');
+    const drop = /^(x-oss-process|imageMogr2|imageView2|imageslim|thumbnail|resize|w|h|quality|q)$/i;
+    const kept = query.split('&').filter((kv) => kv && !drop.test(kv.split('=')[0]));
+    return kept.length ? base + '?' + kept.join('&') : base;
+  }
+
+  function absUrl(raw) {
+    let s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    if (/^(data|blob):/i.test(s)) return s;
+    // 应用内自带的资源（assets/…）不能拼到活动域名上，否则必然 404
+    if (/^assets\//i.test(s)) return s;
+    s = hiRes(s);
+    if (s.indexOf('//') === 0) return 'https:' + s;
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.charAt(0) === '/') return EVENT_ORIGIN + s;
+    // 裸域名：webstatic.mihoyo.com/xxx.png
+    if (/^[\w-]+(\.[\w-]+)+\//.test(s)) return 'https://' + s;
+    return EVENT_ORIGIN + EVENT_DIR + s.replace(/^\.\//, '');
+  }
+
+  /**
+   * 官方资源名：活动页下发的文件名本身就是规范命名
+   * （chapter_1_content_1.png / bk_neiye_mob.d2cd5c53..png 这类）。
+   * 取到就用它，取不到再退回 chapter_{id}_content_{n}。
+   * 注意去掉 CDN 哈希段，否则同一张图每次导出名字都不同。
+   */
+  function officialName(url, fallback) {
+    const u = String(url || '');
+    if (!u) return fallback;
+    let name = u.split('?')[0].split('#')[0];
+    name = name.substring(name.lastIndexOf('/') + 1);
+    if (!name) return fallback;
+    try { name = decodeURIComponent(name); } catch (e) { /* 保持原样 */ }
+    // 米哈游 CDN 形如 name.8f3a2b1c..png / name@2x.png
+    name = name.replace(/\.([0-9a-f]{6,12})\.\./, '.');
+    name = name.replace(/\.(png|jpe?g|webp|gif)$/i, '');
+    if (!/^[\w\u4e00-\u9fa5.@-]{2,80}$/.test(name)) return fallback;
+    return name;
+  }
+
   /** 深度找出「章节数组」：元素含 chapter_id 或 contents 的数组 */
   function findChapterArray(root) {
     const seen = new Set();
@@ -85,7 +139,14 @@
     const re = new RegExp(`^chapter_${id}_content_([1-9]\\d*)$`);
     map.forEach((value, key) => {
       const m = key.match(re);
-      if (m && value) pages.push({ index: Number(m[1]) - 1, key, url: value });
+      if (m && value) {
+        pages.push({
+          index: Number(m[1]) - 1,
+          key,
+          url: absUrl(value),
+          name: officialName(value, `chapter_${id}_content_${m[1]}`),
+        });
+      }
     });
     pages.sort((a, b) => a.index - b.index);
 
@@ -110,15 +171,25 @@
     const everyPageFilled = pages.length > 0 && pages.every((p) => !!p.url);
     const available = everyPageFilled && (!opensAt || opensAt <= Date.now());
 
+    /**
+     * 封面有两个官方字段，别混：
+     *   chapter_{id}_cover_1      —— 书本内页封面（打开后的第一页）
+     *   chapter_home_cover_{id}   —— 书架上的封面（活动页 homeCoverImage）
+     * 之前只认前者，且 decorate 又用本地缓存路径覆盖，缓存失效时整块封面就空了。
+     */
+    const coverRaw = map.get(`chapter_${id}_cover_1`) || '';
+    const homeRaw = map.get(`chapter_home_cover_${id}`) || '';
+
     return {
       id,
       slug,
       title: map.get(`chapter_${id}_title`) || CHAPTER_NAME[slug] || `第 ${id} 卷`,
       subtitle: available ? '设定集' : '尚未开放',
       volume: id === 1 ? '壹' : id === 2 ? '贰' : String(id),
-      cover: map.get(`chapter_${id}_cover_1`) || map.get(`chapter_home_cover_${id}`) || '',
-      icon: map.get(`chapter_${id}_icon`) || '',
-      bgm: map.get(`chapter_bgm_${id}`) || '',
+      cover: absUrl(coverRaw),
+      homeCover: absUrl(homeRaw),
+      icon: absUrl(map.get(`chapter_${id}_icon`) || ''),
+      bgm: absUrl(map.get(`chapter_bgm_${id}`) || ''),
       opensAt,
       available,
       unlockTip: available ? '' : `尚未解锁${opensAt ? '，将于 ' + formatCN(opensAt) + ' 开放' : ''}`,
@@ -133,6 +204,9 @@
     LOGIN_PAGE,
     CHAPTER_NAME,
     normalizeChapter,
+    absUrl,
+    hiRes,
+    officialName,
 
     savedCookie: '',
 

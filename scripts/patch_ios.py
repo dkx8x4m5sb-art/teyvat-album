@@ -54,8 +54,9 @@ def main() -> int:
 
     # 插件源码里的 import 会被整体剥掉（同一文件只能有一个 import 区），
     # 所以这里要把它依赖的框架补回 AppDelegate 顶部。
-    # Photos 用于 saveImage 写相册，UIKit 用于 UIImage 解码。
-    needed = [i for i in ("import WebKit", "import Photos", "import UIKit") if i not in src]
+    # Photos 用于 saveImage 写相册，UIKit 用于 UIImage 解码，
+    # QuartzCore 提供 CAFrameRateRange（ProMotion 120Hz）。
+    needed = [i for i in ("import WebKit", "import Photos", "import UIKit", "import QuartzCore") if i not in src]
     if needed:
         src = src.replace("import Capacitor", "import Capacitor\n" + "\n".join(needed), 1)
 

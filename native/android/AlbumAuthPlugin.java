@@ -23,6 +23,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -31,8 +32,14 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONArray;
 
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * AlbumAuth —— 应用内登录通道（Android）
@@ -180,9 +187,18 @@ public class AlbumAuthPlugin extends Plugin {
         ContentResolver cr = getContext().getContentResolver();
         try {
             byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+            // JS 只传基名，扩展名按文件头补，避免把 jpeg 字节存成 .png
+            String ext = "jpg";
+            String mime = "image/jpeg";
+            if (bytes.length > 3 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50) {
+                ext = "png"; mime = "image/png";
+            } else if (bytes.length > 3 && bytes[0] == 0x52 && bytes[1] == 0x49) {
+                ext = "webp"; mime = "image/webp";
+            }
+            String fileName = name.contains(".") ? name : name + "." + ext;
             ContentValues v = new ContentValues();
-            v.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".jpg");
-            v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            v.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
+            v.put(MediaStore.Images.Media.MIME_TYPE, mime);
             if (Build.VERSION.SDK_INT >= 29) {
                 v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/TeyvatAlbum");
                 v.put(MediaStore.Images.Media.IS_PENDING, 1);
@@ -215,6 +231,64 @@ public class AlbumAuthPlugin extends Plugin {
     }
 
     // ---- 内部 ----
+
+    /**
+     * 把若干张已落盘的图装进一个 zip。
+     * Android 的 Directory.Data 就是 filesDir，路径直接拼即可。
+     * 用 deflate（图片已是压缩格式，实际收益不大，但比 store 更容易被第三方解压器接受）。
+     */
+    @PluginMethod
+    public void saveArchive(PluginCall call) {
+        JSArray arr = call.getArray("paths");
+        String name = call.getString("name", "album.zip");
+        if (!name.endsWith(".zip")) name = name + ".zip";
+        if (arr == null || arr.length() == 0) {
+            call.reject("EMPTY_LIST");
+            return;
+        }
+        File base = getContext().getFilesDir();
+        File dir = new File(base, "exports");
+        if (!dir.exists() && !dir.mkdirs()) {
+            call.reject("CANNOT_CREATE_DIR");
+            return;
+        }
+        File dest = new File(dir, name);
+        int n = 0;
+        try (ZipOutputStream zos = new ZipOutputStream(
+                new BufferedOutputStream(new FileOutputStream(dest)))) {
+            for (int i = 0; i < arr.length(); i++) {
+                String rel = arr.getString(i);
+                if (rel == null) continue;
+                File f = new File(base, rel);
+                if (!f.isFile()) continue;
+                ZipEntry entry = new ZipEntry(f.getName());
+                entry.setTime(f.lastModified());
+                zos.putNextEntry(entry);
+                try (FileInputStream in = new FileInputStream(f)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int r;
+                    while ((r = in.read(buf)) > 0) zos.write(buf, 0, r);
+                }
+                zos.closeEntry();
+                n++;
+            }
+        } catch (Exception e) {
+            dest.delete();
+            call.reject("ZIP_FAILED: " + e.getMessage());
+            return;
+        }
+        if (n == 0) {
+            dest.delete();
+            call.reject("NO_FILES");
+            return;
+        }
+        JSObject ret = new JSObject();
+        ret.put("path", "exports/" + name);
+        ret.put("name", name);
+        ret.put("count", n);
+        ret.put("size", dest.length());
+        call.resolve(ret);
+    }
 
     private Button barButton(String text) {
         Button b = new Button(getActivity());

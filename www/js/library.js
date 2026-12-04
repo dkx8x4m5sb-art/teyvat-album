@@ -16,26 +16,32 @@
     return 'jpg';
   }
 
+  /** 落盘文件名：优先沿用官方 asset 名，保证导出后与官方命名一致 */
   function fileFor(book, page) {
-    return `${ROOT}/${book.slug}/pages/${String(page.index + 1).padStart(3, '0')}`;
+    const base = page.name || `chapter_${book.id}_content_${(page.index || 0) + 1}`;
+    return `${ROOT}/${book.slug}/pages/${base}`;
   }
 
   const Library = {
     EVENT_PAGE: (window.Api && window.Api.EVENT_PAGE) || '',
     LOGIN_PAGE: (window.Api && window.Api.LOGIN_PAGE) || 'https://user.mihoyo.com/',
 
-    /** 把落盘信息挂到页面对象上，供 UI 直接取 src */
+    /**
+     * 把落盘信息挂到页面对象上，供 UI 直接取 src。
+     * 封面这里踩过坑：以前用「第一页本地缓存」直接覆盖 cover，
+     * 缓存目录被清掉（或首次安装尚未下载）时本地路径全部失效，
+     * 书架整块封面就变成破图。现在官方字段优先，本地只做补充。
+     */
     decorate(books) {
       return (books || []).map((b) => {
         const pages = (b.pages || []).map((p) => {
           const src = p.file ? B.fs.toSrc(p.file) : '';
           return Object.assign({}, p, { src });
         });
-        const coverPage = pages.find((p) => p.src) || pages[0];
-        return Object.assign({}, b, {
-          pages,
-          cover: (coverPage && (coverPage.src || coverPage.url)) || b.cover,
-        });
+        const firstLocal = (pages.find((p) => p.src) || {}).src || '';
+        const remote = (pages[0] && pages[0].url) || '';
+        const cover = b.homeCover || b.cover || firstLocal || remote;
+        return Object.assign({}, b, { pages, cover, coverLocal: firstLocal });
       });
     },
 
@@ -63,7 +69,10 @@
         id: b.id, slug: b.slug, title: b.title, subtitle: b.subtitle, volume: b.volume,
         bgm: b.bgm, opensAt: b.opensAt, available: b.available,
         pageCount: b.pageCount,
-        pages: b.pages.map((p) => ({ index: p.index, url: p.url, file: p.file || '' })),
+        cover: b.cover || '', homeCover: b.homeCover || '', icon: b.icon || '',
+        pages: b.pages.map((p) => ({
+          index: p.index, url: p.url, name: p.name || '', file: p.file || '',
+        })),
       }));
       const text = JSON.stringify({ at: Date.now(), books: plain });
       if (!B.isNative) {
@@ -170,6 +179,49 @@
       if (!B.isNative) return { ok: false, message: '浏览器环境不支持整册导出' };
       const idx = book.pages.map((_, i) => i);
       return this.savePages(book, idx);
+    },
+
+    /**
+     * 整册打成一个 zip。
+     * 之所以走原生：一本设定集 20 页左右、单页 1–3 MB，
+     * 在 JS 里拼 zip 要把所有字节同时读进内存（base64 再膨胀 4/3），
+     * 低端机上很容易被系统杀掉。原生是流式写入，内存占用只有一个文件。
+     */
+    async exportZip(book, onProgress) {
+      if (!B.isNative) return { ok: false, message: '浏览器环境不支持打包' };
+      if (!book || !book.pages || !book.pages.length) {
+        return { ok: false, message: '这本书还没有可导出的页面' };
+      }
+      const click = typeof onProgress === 'function' ? onProgress : () => {};
+
+      const paths = [];
+      for (let i = 0; i < book.pages.length; i++) {
+        const p = book.pages[i];
+        let file = p.file;
+        if (file && !(await B.fs.exists(file))) file = '';
+        if (!file) {
+          try {
+            const { b64, mime } = await B.fetchBinary(p.url);
+            file = `${fileFor(book, p)}.${extOf(mime)}`;
+            await B.fs.writeBase64(file, b64);
+            p.file = file;
+          } catch (e) {
+            continue;
+          }
+        }
+        paths.push(file);
+        click({ done: i + 1, total: book.pages.length });
+      }
+      if (!paths.length) return { ok: false, message: '原图下载失败，请检查网络或登录状态' };
+
+      // 文件名去掉路径里不允许的字符，中文书名保持可读
+      const safe = String(book.title || book.slug || 'album')
+        .replace(/[\\/:*?"<>|]/g, '_')
+        .trim();
+      const name = `${safe}.zip`;
+      const r = await B.saveArchive({ paths, name });
+      if (!r || !r.ok) return { ok: false, message: (r && r.message) || '打包失败' };
+      return { ok: true, path: r.path, name, count: paths.length };
     },
 
     async clear() {

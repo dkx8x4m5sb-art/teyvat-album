@@ -60,9 +60,13 @@ jobs:
           d['NSPhotoLibraryAddUsageDescription'] = '用于把设定集页面保存到你的相册。'
           d['NSPhotoLibraryUsageDescription'] = '用于在保存或分享设定集页面时访问照片。'
 
+          # ProMotion：不声明这个键，UIKit 会把刷新率锁在 60Hz，
+          # 即使设备是 120Hz 屏、代码里设了 preferredFrameRateRange 也没用。
+          d['CADisableMinimumFrameDurationOnPhone'] = True
+
           with open(p, 'wb') as f:
               plistlib.dump(d, f)
-          print('orientation + photo usage patched')
+          print('orientation + photo usage + prometheus patched')
           PY
 
       - name: 同步 Web 资源

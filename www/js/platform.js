@@ -293,6 +293,37 @@
     }
   }
 
+  /* ---------------- 打包 ----------------
+     原生侧把若干张图装进一个 zip（iOS 手写 store 模式、Android 走 ZipOutputStream），
+     返回沙箱内的文件路径，交给分享面板「存储到文件」。 */
+  async function saveArchive(opts) {
+    const { paths, name } = opts || {};
+    const p = plug('AlbumAuth');
+    if (!p || typeof p.saveArchive !== 'function') {
+      return { ok: false, reason: 'UNSUPPORTED', message: '当前原生层不支持打包' };
+    }
+    try {
+      const r = await p.saveArchive({ paths: paths || [], name: name || 'album.zip' });
+      return Object.assign({ ok: true }, r || {});
+    } catch (e) {
+      return { ok: false, reason: 'ERROR', message: String((e && e.message) || e || '打包失败') };
+    }
+  }
+
+  /* ---------------- 安全区 ----------------
+     原生把 UIView.safeAreaInsets 回传上来，JS 写进 CSS 变量。
+     只有 ios.contentInset = never 时才需要，Web 端返回 null。 */
+  async function metrics() {
+    const p = plug('AlbumAuth');
+    if (!p || typeof p.metrics !== 'function') return null;
+    try {
+      const r = await p.metrics();
+      return r || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   /* ---------------- 其他 ---------------- */
   async function openExternal(url) {
     if (!/^https?:\/\//i.test(String(url))) return;
@@ -355,6 +386,8 @@
     fs,
     auth,
     saveImage,
+    saveArchive,
+    metrics,
     openExternal,
     orientation,
     shareFile,

@@ -179,18 +179,36 @@ p { margin: 0; }
    通用控件：圆形图标钮 / 按钮 / 滑杆 / 开关 / 分段
    ========================================================================== */
 .ring {
+  position: relative;
   width: var(--tap); height: var(--tap);
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 50%;
+  /* 原神的活动页按钮不是纯圆：小圆角方框 + 内嵌细金线，
+     底色压得比背景更暗，靠描边和内侧高光拉开层次。
+     另外把 backdrop-filter 全去掉了 —— 每个按钮一层离屏模糊，
+     滚动时逐帧重算，是掉帧的主因之一。 */
+  border-radius: 3px;
   color: var(--gold-0);
-  background: rgba(24, 12, 14, .52);
-  border: 1px solid var(--hair);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: linear-gradient(160deg, rgba(30, 16, 18, .9), rgba(17, 9, 11, .94));
+  border: 1px solid rgba(211, 188, 142, .34);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, .07);
   transition: transform var(--t-press) var(--ease),
               background var(--t-state) var(--ease),
               border-color var(--t-state) var(--ease),
               opacity var(--t-state) var(--ease);
+}
+.ring::after {
+  content: "";
+  position: absolute; inset: 3px;
+  border: 1px solid rgba(211, 188, 142, .16);
+  border-radius: 1px;
+  pointer-events: none;
+}
+.ring.crest::before {
+  content: "";
+  position: absolute; inset: 3px;
+  border-radius: 1px;
+  background: radial-gradient(circle at 50% 40%, rgba(211, 188, 142, .12), transparent 70%);
+  pointer-events: none;
 }
 .ring.sm { width: 40px; height: 40px; }
 .ring.sm svg { width: 19px; height: 19px; }
@@ -410,7 +428,7 @@ p { margin: 0; }
   height: 198px;
   border-radius: 3px 6px 6px 3px;
   background: var(--wine-3);
-  box-shadow: var(--shadow-3), 0 0 0 1px rgba(0, 0, 0, .32);
+  box-shadow: var(--shadow-2), 0 0 0 1px rgba(0, 0, 0, .32);
   animation: bookIn .5s var(--ease) both;
   transition: transform var(--t-press) var(--ease);
   overflow: hidden;
@@ -449,34 +467,40 @@ p { margin: 0; }
 .face {
   position: relative; flex: 1; min-width: 0;
   padding: var(--s3) var(--s3) var(--s3) var(--s2);
-  display: flex; flex-direction: column;
+  /* 官方书卡是左右分栏：书名在左、画框在右并撑满卡高。
+     画框用绝对定位而不是栅格：auto 轨道会被图片的固有宽度撑开，
+     实测会把文字列压到 0，书名变成一个字一行。 */
+  /* 官方书卡是米白布面 + 深棕书名，不是深色卡。
+     布纹图只留 20% 透出纹理，主色仍是纸白，和书脊连成一本。 */
   background:
-    linear-gradient(180deg, rgba(0, 0, 0, .06), rgba(0, 0, 0, .22)),
+    linear-gradient(180deg, rgba(252, 247, 236, .9), rgba(236, 226, 206, .94)),
     url("../assets/book-cover-cloth.png") center / cover no-repeat,
-    var(--wine-3);
+    var(--paper-2);
 }
 .face::before {
   content: ""; position: absolute; inset: 6px;
-  border: 1px solid rgba(211, 188, 142, .22);
+  border: 1px solid rgba(120, 95, 60, .28);
   border-radius: 2px;
   pointer-events: none;
 }
+.face-head { position: relative; z-index: 2; max-width: calc(100% - 132px); }
 .face-title {
-  font-size: var(--fs-h2); letter-spacing: .1em;
-  color: #f4e6c8;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+  font-size: var(--fs-h2); font-weight: 600; letter-spacing: .12em;
+  color: #3a2a1c;
 }
 .face-en {
-  margin-top: 2px;
+  margin-top: 1px;
   font-family: var(--num);
-  font-size: 10px; letter-spacing: .2em;
-  color: var(--gold-1); opacity: .62;
+  font-size: 9.5px; letter-spacing: .22em;
+  color: #8a6a3a; opacity: .78;
 }
 .face-sub {
-  margin-top: var(--s2);
-  max-width: 58%;
+  position: relative; z-index: 2;
+  margin-top: var(--s1);
+  max-width: calc(100% - 132px);
   font-size: 12px; line-height: 1.5;
-  color: rgba(244, 230, 200, .74);
+  letter-spacing: .04em;
+  color: rgba(74, 59, 44, .72);
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -485,12 +509,10 @@ p { margin: 0; }
 
 /* 画框 */
 .pic {
-  position: relative;
-  margin-top: auto;
-  align-self: flex-end;
-  height: 64%;
-  width: auto;
-  max-width: 46%;
+  /* 右侧竖排，上下贴边，高度 = 卡片内容高，宽度由 3:4 推出 */
+  position: absolute;
+  right: var(--s3); top: var(--s3); bottom: var(--s3);
+  width: auto; height: auto;
   aspect-ratio: 3 / 4;
   padding: 6px;
   background: linear-gradient(160deg, #fbf7ee, #e8dfcc);
@@ -503,6 +525,17 @@ p { margin: 0; }
   pointer-events: none;
 }
 .pic img.shot { width: 100%; height: 100%; object-fit: cover; background: #1a1113; }
+/* 加载失败时不要留 WebKit 的破图图标，退回纹章占位 */
+.pic img.shot.is-broken { display: none; }
+.pic img.shot.is-broken + .frame { position: absolute; }
+.pic:has(img.shot.is-broken)::before {
+  content: "";
+  position: absolute; inset: 6px;
+  background:
+    url("../assets/crest.png") center / 46% no-repeat,
+    radial-gradient(circle at 50% 44%, #2c1a1c, #170d0f);
+  opacity: .8;
+}
 .pic .frame { position: absolute; inset: 6px; width: calc(100% - 12px); height: calc(100% - 12px); object-fit: fill; opacity: .9; pointer-events: none; }
 .pic-ph {
   display: block; width: 100%; height: 100%;
@@ -515,7 +548,7 @@ p { margin: 0; }
 /* 四角铜件 */
 .cnr {
   position: absolute; width: 15px; height: 15px;
-  border: 1px solid rgba(211, 188, 142, .42);
+  border: 1px solid rgba(138, 106, 58, .42);
   z-index: 4; pointer-events: none;
 }
 .cnr.a { top: 5px; left: 5px; border-right: 0; border-bottom: 0; }
@@ -524,10 +557,11 @@ p { margin: 0; }
 .cnr.d { bottom: 5px; right: 5px; border-left: 0; border-top: 0; }
 
 /* 未开放 */
-.book.locked { filter: saturate(.42) brightness(.82); }
+.book.locked { opacity: .74; }
 .book.locked .face { background: url("../assets/book-cover-locked.png") center / cover no-repeat, var(--wine-3); }
 .lock-note {
-  margin-top: auto;
+  position: absolute; left: var(--s2); right: var(--s3); bottom: var(--s3);
+
   font-size: var(--fs-cap); color: var(--gold-1); opacity: .72; letter-spacing: .06em;
 }
 
@@ -592,7 +626,7 @@ p { margin: 0; }
   font-size: var(--fs-mini); letter-spacing: .1em;
   color: var(--gold-1); opacity: .7;
 }
-.reader-actions { display: flex; gap: var(--s1); }
+.reader-actions { display: flex; gap: 6px; }
 
 .reader-body {
   position: relative; z-index: 4;
@@ -612,10 +646,10 @@ p { margin: 0; }
   display: flex; align-items: center; justify-content: center;
   gap: 2px;
   transform-origin: center center;
-  will-change: transform;
+  /* 手势期间临时加，抬手就撤（见 .is-gesture），常驻会让整块常驻合成层 */
   transition: transform .2s var(--ease);
 }
-.pages.is-gesture { transition: none; }
+.pages.is-gesture { transition: none; will-change: transform; }
 
 .page {
   position: relative; margin: 0;
@@ -713,10 +747,11 @@ body.is-reading .topbar { display: none; }
   touch-action: none;
 }
 .lb-stage img {
-  max-width: 100%; max-height: 100%;
+  /* 尺寸由 JS 按「原图像素 / devicePixelRatio」写入，
+     这里不能再限制 max-width，否则会被压回屏幕宽度又变回拉伸显示 */
+  max-width: none; max-height: none;
   object-fit: contain;
   transform-origin: center center;
-  will-change: transform;
   transition: transform .2s var(--ease);
   -webkit-user-drag: none;
   opacity: 0;
@@ -744,6 +779,7 @@ body.is-reading .topbar { display: none; }
   pointer-events: none;
 }
 .lb-zoomtag.is-on { opacity: .8; }
+.lb-zoomtag.is-max { color: var(--gold-hi); border-color: rgba(255, 204, 51, .5); }
 
 /* ==========================================================================
    长按动作表
@@ -846,14 +882,26 @@ body.is-reading .topbar { display: none; }
   color: var(--ink-0);
 }
 .sheet-head .ring { color: var(--ink-1); background: rgba(80, 55, 30, .06); border-color: rgba(80, 55, 30, .16); backdrop-filter: none; }
+/* 标题下的细金线：两端收尖 + 中间小菱形。
+   原来直接拿 loading_bar 当分隔线，素材是 8:1 的进度条，
+   压成 11:1 之后变成一条粗杠，反而不像官方。 */
 .sheet-head::after {
   content: "";
-  position: absolute; left: 50%; bottom: -6px;
+  position: absolute; left: 50%; bottom: -4px;
   transform: translateX(-50%);
-  width: 210px; height: 18px;
-  background: url("../assets/ui/gold-rule.png") center / contain no-repeat;
-  opacity: .72;
+  width: 84%; height: 2px;
+  background: linear-gradient(90deg,
+    transparent, rgba(154, 123, 69, .62) 12%,
+    rgba(154, 123, 69, .62) 88%, transparent);
   pointer-events: none;
+}
+.sheet-head::before {
+  content: "";
+  position: absolute; left: 50%; bottom: -7.5px;
+  width: 5px; height: 5px; margin-left: -2.5px;
+  background: #b08d57;
+  transform: rotate(45deg);
+  z-index: 2;
 }
 .sheet-body {
   flex: 1; min-height: 0;
@@ -913,8 +961,6 @@ body.is-reading .topbar { display: none; }
   text-align: center;
   opacity: 0; visibility: hidden;
   transition: opacity var(--t-state) var(--ease), transform var(--t-state) var(--ease), visibility var(--t-state);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 .toast.is-on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 

@@ -29,7 +29,9 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "probe", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "saveImage", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "saveImage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveArchive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "metrics", returnType: CAPPluginReturnPromise)
     ]
 
     private var pendingCall: CAPPluginCall?
@@ -310,11 +312,23 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
             call.reject("DECODE_FAILED")
             return
         }
-        let name = call.getString("name") ?? "TeyvatAlbum"
+        let rawName = call.getString("name") ?? "TeyvatAlbum"
+        let name = AlbumAuthPlugin.fileName(rawName, data: data)
 
         let write: () -> Void = {
             PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAsset(from: image)
+                /**
+                 * 关键改动：以前是 creationRequestForAsset(from: UIImage)，
+                 * UIImage 会先解码再重新编码，等于把 CDN 原图过了一遍有损压缩，
+                 * 分辨率与画质都会掉。
+                 * 现在用 PHAssetCreationRequest.addResource 直接写原始字节，
+                 * 并用 originalFilename 指定文件名 —— 相册里保存下来的就是
+                 * 与官方 CDN 完全一致的文件（含官方命名）。
+                 */
+                let req = PHAssetCreationRequest.forAsset()
+                let opt = PHAssetResourceCreationOptions()
+                opt.originalFilename = name
+                req.addResource(with: .photo, data: data, options: opt)
             }) { ok, err in
                 DispatchQueue.main.async {
                     if ok {
@@ -361,6 +375,250 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
         }
     }
 
+    // MARK: - 安全区
+
+    /**
+     * 把 UIKit 算出来的真实安全区交回 JS。
+     *
+     * capacitor.config.json 里设了 ios.contentInset = never，
+     * WKWebView 的 scrollView 不再参与安全区调整，副作用是
+     * env(safe-area-inset-*) 在页面里全部求值为 0 —— CSS 里那些
+     * calc(var(--sat) + ...) 等于没写，顶栏就顶到了状态栏底下。
+     * 这里直接读 UIView.safeAreaInsets，由 JS 写进 CSS 变量。
+     */
+    @objc func metrics(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let wv = self.bridge?.webView
+            let view = self.bridge?.viewController?.view
+            var ins = wv?.safeAreaInsets ?? .zero
+            // WebView 若被内缩过，它自己的 insets 是 0，此时要看宿主 view
+            if ins.top <= 0, let v = view { ins = v.safeAreaInsets }
+            call.resolve([
+                "top": Double(ins.top),
+                "bottom": Double(ins.bottom),
+                "left": Double(ins.left),
+                "right": Double(ins.right),
+                "dpr": Double(UIScreen.main.scale),
+                "width": Double(wv?.bounds.width ?? 0),
+                "height": Double(wv?.bounds.height ?? 0)
+            ])
+        }
+    }
+
+    // MARK: - 打包
+
+    /// 把若干张已落盘的图装进一个 zip，返回相对 DATA 目录的路径，交给分享面板。
+    @objc func saveArchive(_ call: CAPPluginCall) {
+        // 用 JSArray + getString 逐项取，避免 getArray(_:_:) 重载在不同
+        // Capacitor 版本上签名不一致导致编译失败
+        let arr = call.getArray("paths")
+        let count = arr?.count ?? 0
+        var rels: [String] = []
+        for i in 0..<count {
+            if let s = arr?.getString(i), !s.isEmpty { rels.append(s) }
+        }
+        guard !rels.isEmpty else {
+            call.reject("EMPTY_LIST")
+            return
+        }
+        let rawName = call.getString("name") ?? "album.zip"
+        let name = rawName.hasSuffix(".zip") ? rawName : rawName + ".zip"
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let fm = FileManager.default
+                let entries: [(String, URL)] = rels.compactMap { rel in
+                    guard let u = AlbumAuthPlugin.resolve(rel) else { return nil }
+                    return (u.lastPathComponent, u)
+                }
+                guard !entries.isEmpty else {
+                    call.reject("NO_FILES")
+                    return
+                }
+                let root = try AlbumAuthPlugin.dataRoot()
+                let dir = root.appendingPathComponent("exports", isDirectory: true)
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                let dest = dir.appendingPathComponent(name)
+                try? fm.removeItem(at: dest)
+                try AlbumAuthPlugin.writeZip(entries: entries, to: dest)
+                let attrs = try? fm.attributesOfItem(atPath: dest.path)
+                let size = (attrs?[.size] as? Int) ?? 0
+                DispatchQueue.main.async {
+                    call.resolve([
+                        "path": "exports/" + name,
+                        "name": name,
+                        "count": entries.count,
+                        "size": size
+                    ])
+                }
+            } catch {
+                call.reject("ZIP_FAILED: " + error.localizedDescription)
+            }
+        }
+    }
+
+    enum ArchiveError: Error {
+        case cannotCreate
+        case writeFailed
+    }
+
+    /// Capacitor 的 Directory.Data 在 iOS 上落在 Library 目录
+    static func dataRoot() throws -> URL {
+        let fm = FileManager.default
+        if let u = fm.urls(for: .libraryDirectory, in: .userDomainMask).first { return u }
+        if let u = fm.urls(for: .documentDirectory, in: .userDomainMask).first { return u }
+        throw ArchiveError.cannotCreate
+    }
+
+    /// JS 侧给的是相对路径，两个根都试一下，兼容 DIRECTORY 取值变化
+    static func resolve(_ rel: String) -> URL? {
+        let fm = FileManager.default
+        var roots: [URL] = []
+        if let a = fm.urls(for: .libraryDirectory, in: .userDomainMask).first { roots.append(a) }
+        if let b = fm.urls(for: .documentDirectory, in: .userDomainMask).first { roots.append(b) }
+        let clean = rel.hasPrefix("/") ? String(rel.dropFirst()) : rel
+        for r in roots {
+            let u = r.appendingPathComponent(clean)
+            if fm.fileExists(atPath: u.path) { return u }
+        }
+        return nil
+    }
+
+    /// 按文件头补扩展名，保证相册里的文件名是完整的
+    static func fileName(_ raw: String, data: Data) -> String {
+        var n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if n.isEmpty { n = "TeyvatAlbum" }
+        if !n.contains(".") {
+            let head = [UInt8](data.prefix(4))
+            if head.count == 4, head[0] == 0x89, head[1] == 0x50 {
+                n += ".png"
+            } else if head.count == 4, head[0] == 0x52, head[1] == 0x49 {
+                n += ".webp"
+            } else {
+                n += ".jpg"
+            }
+        }
+        return n
+    }
+
+    private static let crcTable: [UInt32] = (0..<256).map { i -> UInt32 in
+        var c = UInt32(i)
+        for _ in 0..<8 {
+            c = (c & 1) != 0 ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
+        }
+        return c
+    }
+
+    static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            let p = raw.bindMemory(to: UInt8.self)
+            for i in 0..<p.count {
+                crc = crcTable[Int((crc ^ UInt32(p[i])) & 0xFF)] ^ (crc >> 8)
+            }
+        }
+        return crc ^ 0xFFFF_FFFF
+    }
+
+    /// MS-DOS 时间戳（zip 头里用的那个）
+    static func dosStamp(_ d: Date) -> (time: UInt16, date: UInt16) {
+        let c = Calendar(identifier: .gregorian)
+            .dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)
+        let year = max(1980, c.year ?? 2024)
+        let date = UInt16(((year - 1980) << 9) | (((c.month ?? 1) & 0xF) << 5) | ((c.day ?? 1) & 0x1F))
+        let time = UInt16((((c.hour ?? 0) & 0x1F) << 11) | (((c.minute ?? 0) & 0x3F) << 5) | (((c.second ?? 0) / 2) & 0x1F))
+        return (time, date)
+    }
+
+    private static func put(_ s: OutputStream, _ d: Data) throws {
+        guard !d.isEmpty else { return }
+        var written = 0
+        try d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            while written < d.count {
+                let n = s.write(base + written, maxLength: d.count - written)
+                if n <= 0 { throw ArchiveError.writeFailed }
+                written += n
+            }
+        }
+    }
+
+    /**
+     * 手写 store 模式 zip（不压缩）。
+     * 图片本身已经是压缩格式，deflate 一遍几乎省不下空间，反而要额外 CPU；
+     * iOS 也没有内置的 zip 打包 API，引第三方库不如直接写容器。
+     * 一个文件一个文件地流式写，内存峰值只有单张图。
+     */
+    static func writeZip(entries: [(String, URL)], to dest: URL) throws {
+        guard let stream = OutputStream(url: dest, append: false) else {
+            throw ArchiveError.cannotCreate
+        }
+        stream.open()
+        defer { stream.close() }
+
+        var central = Data()
+        var offset: UInt32 = 0
+        let stamp = dosStamp(Date())
+
+        for (name, url) in entries {
+            let data = try Data(contentsOf: url)
+            let nameData = Data(name.utf8)
+            let crc = crc32(data)
+            let size = UInt32(data.count)
+
+            var lh = Data()
+            lh.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+            lh.taAppend16(20)          // version needed
+            lh.taAppend16(0x0800)      // bit 11: 文件名为 UTF-8
+            lh.taAppend16(0)           // method 0 = store
+            lh.taAppend16(stamp.time)
+            lh.taAppend16(stamp.date)
+            lh.taAppend32(crc)
+            lh.taAppend32(size)
+            lh.taAppend32(size)
+            lh.taAppend16(UInt16(nameData.count))
+            lh.taAppend16(0)           // extra length
+            try put(stream, lh)
+            try put(stream, nameData)
+            try put(stream, data)
+
+            central.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+            central.taAppend16(20)     // version made by
+            central.taAppend16(20)     // version needed
+            central.taAppend16(0x0800)
+            central.taAppend16(0)
+            central.taAppend16(stamp.time)
+            central.taAppend16(stamp.date)
+            central.taAppend32(crc)
+            central.taAppend32(size)
+            central.taAppend32(size)
+            central.taAppend16(UInt16(nameData.count))
+            central.taAppend16(0)      // extra
+            central.taAppend16(0)      // comment
+            central.taAppend16(0)      // disk
+            central.taAppend16(0)      // internal attrs
+            central.taAppend32(0)      // external attrs
+            central.taAppend32(offset)
+            central.append(nameData)
+
+            offset += UInt32(lh.count + nameData.count + data.count)
+        }
+
+        let cdStart = offset
+        try put(stream, central)
+
+        var eocd = Data()
+        eocd.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+        eocd.taAppend16(0)
+        eocd.taAppend16(0)
+        eocd.taAppend16(UInt16(entries.count))
+        eocd.taAppend16(UInt16(entries.count))
+        eocd.taAppend32(UInt32(central.count))
+        eocd.taAppend32(cdStart)
+        eocd.taAppend16(0)
+        try put(stream, eocd)
+    }
+
     // MARK: - 安装
 
     /// 由 AppDelegate 在启动早期调用，把插件实例挂到 bridge 上。
@@ -380,6 +638,14 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
         bridge.registerPluginInstance(AlbumAuthPlugin())
         registered = true
         print("[AlbumAuth] registered")
+
+        // ProMotion：WebView 的 scrollView 默认按 60Hz 走，
+        // 显式给到 120Hz。真正解锁还需要 Info.plist 里的
+        // CADisableMinimumFrameDurationOnPhone = YES，两者缺一不可。
+        if #available(iOS 15.0, *), let wv = root.webView {
+            wv.scrollView.preferredFrameRateRange =
+                CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        }
 
         if let wv = root.webView, wv.url != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -413,5 +679,20 @@ final class ProbeDelegate: NSObject, WKNavigationDelegate {
         guard !fired else { return }
         fired = true
         onFinish?()
+    }
+}
+
+// zip 容器里所有多字节整数都是小端
+extension Data {
+    mutating func taAppend16(_ v: UInt16) {
+        append(UInt8(v & 0xFF))
+        append(UInt8((v >> 8) & 0xFF))
+    }
+
+    mutating func taAppend32(_ v: UInt32) {
+        append(UInt8(v & 0xFF))
+        append(UInt8((v >> 8) & 0xFF))
+        append(UInt8((v >> 16) & 0xFF))
+        append(UInt8((v >> 24) & 0xFF))
     }
 }

@@ -62,11 +62,22 @@
 
   /* ---------------- 书架 ---------------- */
 
+  /** 图片地址统一补全：相对路径在 capacitor:// 下会解析成 app 自己的域，必然 404 */
+  function absSrc(u) {
+    if (!u) return '';
+    if (window.Api && Api.absUrl) return Api.absUrl(u);
+    return u;
+  }
+
   function coverFor(b, i) {
-    if (b.cover) return b.cover;
+    // 官方书架封面（chapter_home_cover_{id}）＞ 内页封面 ＞ 第一页
+    const candidates = [b.homeCover, b.cover, b.coverLocal];
+    for (const c of candidates) {
+      const s = absSrc(c);
+      if (s && s.indexOf('reader-mobile-frame') < 0) return s;
+    }
     const p = b.pages && b.pages[0];
-    const src = p && (p.src || p.url);
-    // 空白页模板不能当封面用，宁可留空框
+    const src = absSrc(p && (p.src || p.url));
     if (src && src.indexOf('reader-mobile-frame') < 0) return src;
     return '';
   }
@@ -76,16 +87,28 @@
     el.className = 'book';
     el.style.animationDelay = (i * 80) + 'ms';
     const title = b.title || '未命名';
-    const en = String(b.en || b.subtitle || 'TEYVAT ALBUM').toUpperCase().slice(0, 24);
+    /**
+     * 副标题去重：接口把 subtitle 直接写成了「设定集」，
+     * 之前的逻辑拿它当英文行渲染，于是同一张卡上「设定集」出现两次。
+     * 只有真的是拉丁字母时才当英文行用。
+     */
+    const rawEn = String(b.en || '');
+    const en = /[a-z]/i.test(rawEn) ? rawEn.toUpperCase().slice(0, 26) : '';
+    const sub = b.subtitle && b.subtitle !== title && !/^[A-Z\s·]+$/.test(b.subtitle) ? b.subtitle : '';
     const cover = coverFor(b, i);
     el.innerHTML = `
       <div class="spine"><b>${title}</b></div>
       <div class="face">
-        <div class="face-title">${title}</div>
-        <div class="face-en">${en}</div>
-        ${b.subtitle ? `<div class="face-sub">${b.subtitle}</div>` : ''}
+        <div class="face-head">
+          <div class="face-title">${title}</div>
+          ${en ? `<div class="face-en">${en}</div>` : ''}
+        </div>
+        ${sub ? `<div class="face-sub">${sub}</div>` : ''}
         <div class="pic">
-          ${cover ? `<img class="shot" src="${cover}" alt="" loading="lazy">` : '<span class="pic-ph"></span>'}
+          ${cover
+            ? `<img class="shot" src="${cover}" alt="" decoding="async"
+                 onerror="this.classList.add('is-broken');this.removeAttribute('src')">`
+            : '<span class="pic-ph"></span>'}
           <img class="frame" src="assets/card-frame.png" alt="">
         </div>
       </div>
@@ -102,8 +125,10 @@
     el.innerHTML = `
       <div class="spine"><b>「未开放」</b></div>
       <div class="face">
-        <div class="face-title">${text}</div>
-        <div class="face-en">COMING SOON</div>
+        <div class="face-head">
+          <div class="face-title">${text}</div>
+          <div class="face-en">COMING SOON</div>
+        </div>
         <div class="lock-note">${note}</div>
       </div>
       <i class="cnr a"></i><i class="cnr b"></i><i class="cnr c"></i><i class="cnr d"></i>`;
@@ -162,7 +187,7 @@
   /* ---------------- 阅读器 ---------------- */
   function pageSrc(p) {
     if (!p) return '';
-    return p.src || p.url || '';
+    return absSrc(p.src || p.url);
   }
 
   function isSpread() {
@@ -205,6 +230,7 @@
       img.onerror = () => {
         if (p.url && img.src !== p.url) img.src = p.url;
       };
+      img.onload = () => { if (typeof rz !== 'undefined') rz.calibrate(); };
       const src = pageSrc(p);
       if (img.getAttribute('src') !== src) {
         if (!animate) img.style.animation = 'none';
@@ -289,16 +315,22 @@
     const b = state.book;
     if (!b) return;
     if (!B.isNative) {
-      toast('浏览器环境请逐页下载，或使用 App 导出整卷');
+      toast('浏览器环境请逐页下载，或使用 App 打包整卷');
       return;
     }
-    toast(`正在整理《${b.title}》共 ${b.pageCount} 页，请稍候…`, 3000);
-    const r = await Library.exportBook(b);
+    if (!b.pages || !b.pages.length) {
+      toast('这本书还没有可导出的页面');
+      return;
+    }
+    toast(`正在打包《${b.title}》共 ${b.pageCount} 页，请保持前台…`, 60000);
+    const r = await Library.exportZip(b, (p) => {
+      if (p && p.total) toast(`正在打包 ${p.done}/${p.total}…`, 60000);
+    });
     if (r && r.ok) {
-      toast('已导出，正在打开分享面板');
-      B.shareFile(r.paths[0], `《${b.title}》设定集`);
+      toast(`已生成 ${r.name}（${r.count} 张），正在打开分享面板`, 3200);
+      B.shareFile(r.path, `《${b.title}》设定集`);
     } else {
-      toast('导出失败：' + ((r && r.message) || '未知错误'), 3200);
+      toast('打包失败：' + ((r && r.message) || '未知错误'), 3600);
     }
   }
 
@@ -328,14 +360,49 @@
       this.render();
     },
 
+    /**
+     * 按「原图像素」而不是「屏幕宽度」来定显示尺寸。
+     * 以前是 max-width:100% + object-fit:contain，等于把整张图拉伸到屏幕，
+     * 一张 1080 宽的图在 393pt@3x 的屏上被拉到 1179 物理像素，天生就虚；
+     * 再放大就是拿插值结果继续放大，只会更糊。
+     * 这里让 CSS 尺寸 = 原图物理像素 / devicePixelRatio，
+     * 显示面积不超过屏幕，但一个 CSS 像素始终对应一个物理像素。
+     */
+    fit() {
+      const img = $('lbImg');
+      const stage = $('lbStage');
+      const nw = img.naturalWidth || 0;
+      const nh = img.naturalHeight || 0;
+      if (!nw || !nh) return;
+      const r = stage.getBoundingClientRect();
+      const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
+      const w = nw / dpr;
+      const h = nh / dpr;
+      // 只缩小不放大：图比屏幕小就按 1:1 摆着，别拉大
+      const k = Math.min(1, r.width / w, r.height / h);
+      img.style.width = Math.round(w * k) + 'px';
+      img.style.height = Math.round(h * k) + 'px';
+      this.renderScale = k;            // 相对原图的显示比例
+      this.maxScale = Math.max(1.2, 1 / k);  // 放大到原图 1:1 为上限
+      this.natural = { w: nw, h: nh };
+      const hint = $('lbHint');
+      if (hint) hint.textContent = `原图 ${nw} × ${nh} · 双指缩放 · 双击放大`;
+    },
+
     render() {
       const p = this.pages[this.i];
       const img = $('lbImg');
       img.classList.remove('is-loaded');
       if (!p) return;
-      img.onload = () => img.classList.add('is-loaded');
+      this.renderScale = 1;
+      this.maxScale = 4;
+      img.onload = () => {
+        this.fit();
+        this.apply();
+        img.classList.add('is-loaded');
+      };
       img.onerror = () => {
-        if (p.url && img.src !== p.url) img.src = p.url;
+        if (p.url && img.src !== pageSrc(p)) img.src = pageSrc(p);
       };
       img.src = pageSrc(p);
       $('lbIndex').textContent = `${this.i + 1} / ${this.pages.length}`;
@@ -354,14 +421,18 @@
       $('lbHint').style.opacity = this.scale > 1 ? '0' : '';
       const tag = $('lbZoomTag');
       if (tag) {
-        tag.textContent = Math.round(this.scale * 100) + '%';
+        // 显示「相对原图」的比例，100% 即为 1:1 原始像素
+        const real = this.scale * (this.renderScale || 1);
+        tag.textContent = Math.round(real * 100) + '%';
         tag.classList.toggle('is-on', this.scale > 1.02);
+        tag.classList.toggle('is-max', real >= 0.999);
       }
     },
 
     zoom(factor, cx, cy) {
       const prev = this.scale;
-      this.scale = clamp(this.scale * factor, 1, 6);
+      const max = this.maxScale || 4;
+      this.scale = clamp(this.scale * factor, 1, max);
       if (this.scale === 1) { this.tx = 0; this.ty = 0; }
       else if (cx != null) {
         const r = $('lbStage').getBoundingClientRect();
@@ -454,7 +525,7 @@
         if (mode === 2 && e.touches.length === 2) {
           const [a, b] = e.touches;
           const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-          const next = clamp(startScale * (d / startDist), 1, 6);
+          const next = clamp(startScale * (d / startDist), 1, this.maxScale || 4);
           const ra = rel(a), rb = rel(b);
           const mid = { x: (ra.x + rb.x) / 2, y: (ra.y + rb.y) / 2 };
           const k = next / startScale;
@@ -565,18 +636,35 @@
     return `data:${mime};base64,${b64}`;
   }
 
+  /**
+   * 导出文件名。
+   * 官方活动下发的图片本身就有规范命名（chapter_1_content_1.png 这类），
+   * 直接沿用；拿不到再退回章节键名。原生侧会按文件头补扩展名，
+   * 所以这里只给基名，避免把 .jpg 的字节塞进 .png 里。
+   */
+  function exportBaseName(b, p, i) {
+    const raw = (p && p.name) || `chapter_${(b && b.id) || 1}_content_${i + 1}`;
+    return String(raw).replace(/[\\/:*?"<>|]/g, '_').trim() || `page_${i + 1}`;
+  }
+
+  function extFrom(p) {
+    const s = String((p && (p.file || p.url)) || '').split('?')[0];
+    const m = s.match(/\.(png|jpe?g|webp|gif)$/i);
+    return m ? m[1].toLowerCase() : 'png';
+  }
+
   async function savePageIndex(i) {
     const b = state.book || {};
     const p = (b.pages || [])[i] || lb.pages[i];
     if (!p) { toast('这一页还没有内容'); return false; }
-    const name = `提瓦特-${b.title || '设定集'}-${String(i + 1).padStart(3, '0')}`;
+    const base = exportBaseName(b, p, i);
 
     if (!B.isNative) {
       const url = pageSrc(p);
       if (!url) { toast('这一页还没有可保存的原图'); return false; }
       const a = document.createElement('a');
       a.href = url;
-      a.download = name + '.jpg';
+      a.download = base + '.' + extFrom(p);
       a.target = '_blank';
       a.rel = 'noopener';
       a.click();
@@ -587,7 +675,7 @@
     toast('正在保存原图…', 6000);
     try {
       const dataUrl = await pageDataUrl(p);
-      const r = await B.saveImage({ dataUrl, name });
+      const r = await B.saveImage({ dataUrl, name: base });
       if (r && r.ok) {
         toast('已保存到相册', 2200);
         return true;
@@ -656,6 +744,10 @@
       if (r && r.ok && r.paths[0]) B.shareFile(r.paths[0], '分享原图');
       else toast('分享失败：原图还没落地', 3200);
     });
+    on($('holdZip'), 'click', async () => {
+      closeHold();
+      await exportWholeBook();
+    });
   }
 
   /* ---------------- 阅读器手势 ---------------- */
@@ -668,6 +760,27 @@
     apply() {
       const el = $('pages');
       if (el) el.style.transform = `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})`;
+    },
+    /**
+     * 把放大上限定在原图 1:1：
+     * 布局宽度 × devicePixelRatio 就是这块区域实际占用的物理像素，
+     * 超过它再放大只是把已有像素插值拉大，观感就是「糊」。
+     * 原图足够大时上限会自然变大，不影响正常阅读。
+     */
+    calibrate() {
+      const imgs = [...document.querySelectorAll('#pages img')].filter((i) => i.naturalWidth && i.offsetWidth);
+      if (!imgs.length) return;
+      const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
+      let m = 4;
+      imgs.forEach((i) => {
+        m = Math.min(m, i.naturalWidth / (i.offsetWidth * dpr));
+      });
+      this.max = clamp(Math.max(1, m), 1, 4);
+      if (this.scale > this.max) {
+        this.scale = this.max;
+        if (this.scale <= 1.001) { this.scale = 1; this.tx = 0; this.ty = 0; }
+        this.apply();
+      }
     },
     reset() {
       this.scale = 1; this.tx = 0; this.ty = 0;
@@ -1121,6 +1234,7 @@
     on($('btnPrev'), 'click', () => step(-1));
     on($('btnNext'), 'click', () => step(1));
     on($('btnExport'), 'click', exportPage);
+    on($('btnArchive'), 'click', exportWholeBook);
     on($('btnFit'), 'click', () => {
       if (rz.scale > 1.02) { rz.reset(); toast('已恢复适应屏幕'); }
       else { rz.zoomAt(2, 0, 0); toast('已放大到 200%，双指可继续缩放'); }
@@ -1210,9 +1324,48 @@
       }
     }
     document.documentElement.style.setProperty('--vh', window.innerHeight + 'px');
+    // 横竖屏切换后左右/上下安全区会变，重新取一次
+    applySafeArea();
   }
 
   /* ---------------- 启动 ---------------- */
+  /* ---------------- 安全区 ----------------
+     capacitor.config.json 里 ios.contentInset = never 会让 WKWebView
+     不参与安全区计算，env(safe-area-inset-*) 在页面里全部为 0。
+     结果就是顶栏按钮顶到状态栏底下（截图里「继续阅读」压着时间）。
+     这里向原生要真实数值，只在 CSS 自己没算出来时才写 CSS 变量，
+     避免出现「env 有值 + 注入值」叠加成双倍留白。 */
+  function envPx(name) {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;left:0;top:0;width:0;height:env(' + name + ',0px);'
+      + 'visibility:hidden;pointer-events:none';
+    document.body.appendChild(d);
+    const h = d.getBoundingClientRect().height || 0;
+    d.remove();
+    return h;
+  }
+
+  async function applySafeArea() {
+    if (!B.isNative || typeof B.metrics !== 'function') return;
+    let m = null;
+    try { m = await B.metrics(); } catch (e) { return; }
+    if (!m) return;
+    const root = document.documentElement;
+    const list = [
+      ['--sat', 'safe-area-inset-top', m.top],
+      ['--sab', 'safe-area-inset-bottom', m.bottom],
+      ['--sal', 'safe-area-inset-left', m.left],
+      ['--sar', 'safe-area-inset-right', m.right],
+    ];
+    for (const [v, envName, px] of list) {
+      const want = Math.round(Number(px) || 0);
+      if (want <= 0) continue;
+      if (envPx(envName) > 0) continue;
+      root.style.setProperty(v, want + 'px');
+    }
+    if (m.dpr) root.style.setProperty('--dpr', String(m.dpr));
+  }
+
   async function boot() {
     const hint = $('bootHint');
     const bar = $('bootBar');
@@ -1220,6 +1373,8 @@
       if (bar) bar.style.width = pct + '%';
       if (text && hint) hint.textContent = text;
     };
+    // 先补安全区，再渲染，避免首帧闪一下
+    await applySafeArea();
     step(10, '正在读取设置…');
 
     // 设置
@@ -1298,5 +1453,5 @@
   document.addEventListener('DOMContentLoaded', boot);
 
   // 供调试 / 测试使用
-  window.__app = { state, goPage, openBook, closeBook, lb, doSync, applyTheme };
+  window.__app = { state, goPage, openBook, closeBook, lb, doSync, applyTheme, renderShelf, applySafeArea };
 })();
