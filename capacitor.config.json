@@ -14,15 +14,6 @@
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
-    },
-    "SplashScreen": {
-      "launchShowDuration": 0,
-      "backgroundColor": "#080b11"
-    },
-    "StatusBar": {
-      "style": "DARK",
-      "backgroundColor": "#0b0e14",
-      "overlaysWebView": true
     }
   }
 }
