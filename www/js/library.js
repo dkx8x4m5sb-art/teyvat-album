@@ -22,6 +22,7 @@
 
   const Library = {
     EVENT_PAGE: (window.Api && window.Api.EVENT_PAGE) || '',
+    LOGIN_PAGE: (window.Api && window.Api.LOGIN_PAGE) || 'https://user.mihoyo.com/',
 
     /** 把落盘信息挂到页面对象上，供 UI 直接取 src */
     decorate(books) {

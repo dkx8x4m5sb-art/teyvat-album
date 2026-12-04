@@ -1,10 +1,15 @@
 node_modules/
-ios/
-android/
-out/
+# 只忽略 CI 生成的平台工程。不能写成 ios/ —— 那会把 native/ios/ 一并忽略，
+# 导致插件源码进不了仓库，CI 注入步骤直接报「缺少插件源码」。
+/ios/
+/android/
+/out/
 *.ipa
 *.apk
+*.app
 .DS_Store
 *.log
 .vscode/
 .idea/
+__pycache__/
+*.pyc

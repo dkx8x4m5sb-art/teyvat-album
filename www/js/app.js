@@ -26,6 +26,8 @@
     },
     syncing: false,
     loggedIn: false,
+    loggingIn: false,
+    loginAutoOff: false,
     settingsOpen: false,
   };
 
@@ -607,26 +609,59 @@
   }
 
   /* ---------------- 登录 ---------------- */
-  async function doLogin() {
+  async function doLogin(opts) {
+    const auto = !!(opts && opts.auto);
     if (!B.auth.available) {
-      // 浏览器 / 未集成原生登录通道
-      B.openExternal(Library.EVENT_PAGE);
-      toast('已打开官方活动页，登录后返回本应用', 3200);
-      return;
+      // 浏览器 / 未集成原生登录通道：只能跳出应用打开官方页
+      if (!auto) {
+        B.openExternal(Library.EVENT_PAGE);
+        toast('已打开官方活动页，登录后返回本应用', 3200);
+      }
+      return false;
     }
-    const r = await B.auth.login(Library.EVENT_PAGE);
-    if (r.ok) {
-      Api.savedCookie = r.cookie || '';
+    if (state.loggingIn) return false;
+    state.loggingIn = true;
+    try {
+      const r = await B.auth.login(Library.LOGIN_PAGE);
+      if (r.ok) {
+        Api.savedCookie = r.cookie || '';
+        state.loggedIn = true;
+        refreshSettingsUI();
+        $('uidText').textContent = '已连接米游社';
+        toast('登录成功，开始同步');
+        closeSheet();
+        doSync();
+        return true;
+      }
+      if (r.reason === 'cancelled') {
+        state.loginAutoOff = true;
+        if (!auto) toast('已取消');
+      } else {
+        toast('登录未完成：' + (r.message || r.reason || '未知原因'), 3200);
+      }
+      return false;
+    } finally {
+      state.loggingIn = false;
+    }
+  }
+
+  /**
+   * 启动时确认登录状态。
+   * 原生环境下先读一次 Cookie 容器：有有效 Cookie 就静默复用；
+   * 没有就拉起米哈游通行证登录弹窗。
+   * 用户主动取消后本次会话不再自动打扰，仍可从设置或顶栏手动登录。
+   */
+  async function ensureLogin() {
+    if (!B.isNative || state.loggedIn) return false;
+    const c = await B.auth.peek();
+    if (c && c.length > 8) {
+      Api.savedCookie = c;
       state.loggedIn = true;
       refreshSettingsUI();
-      toast('登录成功，开始同步');
-      closeSheet();
-      doSync();
-    } else if (r.reason === 'cancelled') {
-      toast('已取消');
-    } else {
-      toast('登录未完成：' + (r.message || r.reason || '未知原因'), 3200);
+      return true;
     }
+    if (!B.auth.available || state.loginAutoOff) return false;
+    return doLogin({ auto: true });
   }
 
   async function doLogout() {
@@ -814,11 +849,6 @@
     if (state.settings.musicEnabled) setTimeout(() => Music.play({}), 260);
     Music.watch((s) => applyTheme(s));
 
-    // 自动同步
-    if (state.settings.autoSync && B.isNative) {
-      setTimeout(() => doSync(true), 900);
-    }
-
     // 横竖屏
     on(window, 'resize', handleResize);
     on(window, 'orientationchange', () => setTimeout(handleResize, 220));
@@ -832,11 +862,22 @@
     }
 
     step(100, '准备就绪');
-    setTimeout(() => {
+    setTimeout(async () => {
       $('boot').classList.add('is-off');
       $('storageState').textContent = B.isNative ? '本地存储' : '浏览器预览';
-      $('uidText').textContent = state.loggedIn ? '已连接米游社' : (B.isNative ? '未登录' : '预览模式');
       updateContinue();
+
+      // 启动即校验登录态：未登录直接拉起米哈游通行证登录弹窗
+      const wasLoggedIn = state.loggedIn;
+      await ensureLogin();
+      const justLoggedIn = !wasLoggedIn && state.loggedIn;
+
+      $('uidText').textContent = state.loggedIn ? '已连接米游社' : (B.isNative ? '未登录' : '预览模式');
+
+      // 自动同步：已经因登录触发过就跳过，避免重复请求
+      if (!justLoggedIn && state.settings.autoSync && B.isNative && state.loggedIn) {
+        setTimeout(() => doSync(true), 400);
+      }
     }, 1200);
   }
 

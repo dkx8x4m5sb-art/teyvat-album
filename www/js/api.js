@@ -15,6 +15,9 @@
     '?game_biz=hk4e_cn&mhy_presentation_style=fullscreen&mhy_auth_required=true' +
     '&mhy_landscape=true&mhy_hide_status_bar=true';
 
+  /** 米哈游通行证登录页：应用内登录弹窗的入口 */
+  const LOGIN_PAGE = 'https://user.mihoyo.com/';
+
   const CHAPTER_SLUG = { 1: 'traveler', 2: 'paimon' };
   const CHAPTER_NAME = { traveler: '旅行者', paimon: '派蒙' };
 
@@ -113,6 +116,7 @@
   const Api = {
     API_BASE,
     EVENT_PAGE,
+    LOGIN_PAGE,
     CHAPTER_NAME,
     normalizeChapter,
 
