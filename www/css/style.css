@@ -881,7 +881,7 @@ body.is-reading .topbar { display: none; }
   font-size: var(--fs-h2); font-weight: 600; letter-spacing: .3em;
   color: var(--ink-0);
 }
-.sheet-head .ring { color: var(--ink-1); background: rgba(80, 55, 30, .06); border-color: rgba(80, 55, 30, .16); backdrop-filter: none; }
+.sheet-head .ring { color: var(--ink-1); background: rgba(80, 55, 30, .06); border-color: rgba(80, 55, 30, .16); }
 /* 标题下的细金线：两端收尖 + 中间小菱形。
    原来直接拿 loading_bar 当分隔线，素材是 8:1 的进度条，
    压成 11:1 之后变成一条粗杠，反而不像官方。 */

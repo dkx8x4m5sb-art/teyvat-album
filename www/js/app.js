@@ -1348,7 +1348,13 @@
   async function applySafeArea() {
     if (!B.isNative || typeof B.metrics !== 'function') return;
     let m = null;
-    try { m = await B.metrics(); } catch (e) { return; }
+    try {
+      // 加超时：原生若因为 bridge 未就绪而不回包，不能让启动流程一直挂着
+      m = await Promise.race([
+        B.metrics(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+    } catch (e) { return; }
     if (!m) return;
     const root = document.documentElement;
     const list = [
