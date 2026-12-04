@@ -307,8 +307,12 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
             return
         }
         let b64 = String(dataUrl[dataUrl.index(after: comma)...])
-        guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
-              let image = UIImage(data: data) else {
+        guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else {
+            call.reject("DECODE_FAILED")
+            return
+        }
+        // 只做一次解码校验；实际写盘用原始 data，不经过 UIImage 重编码
+        guard UIImage(data: data) != nil else {
             call.reject("DECODE_FAILED")
             return
         }
@@ -393,15 +397,15 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
             var ins = wv?.safeAreaInsets ?? .zero
             // WebView 若被内缩过，它自己的 insets 是 0，此时要看宿主 view
             if ins.top <= 0, let v = view { ins = v.safeAreaInsets }
-            call.resolve([
-                "top": Double(ins.top),
-                "bottom": Double(ins.bottom),
-                "left": Double(ins.left),
-                "right": Double(ins.right),
-                "dpr": Double(UIScreen.main.scale),
-                "width": Double(wv?.bounds.width ?? 0),
-                "height": Double(wv?.bounds.height ?? 0)
-            ])
+            var ret: [String: Any] = [:]
+            ret["top"] = Double(ins.top)
+            ret["bottom"] = Double(ins.bottom)
+            ret["left"] = Double(ins.left)
+            ret["right"] = Double(ins.right)
+            ret["dpr"] = Double(UIScreen.main.scale)
+            ret["width"] = Double(wv?.bounds.width ?? 0)
+            ret["height"] = Double(wv?.bounds.height ?? 0)
+            call.resolve(ret)
         }
     }
 
@@ -409,13 +413,11 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
 
     /// 把若干张已落盘的图装进一个 zip，返回相对 DATA 目录的路径，交给分享面板。
     @objc func saveArchive(_ call: CAPPluginCall) {
-        // 用 JSArray + getString 逐项取，避免 getArray(_:_:) 重载在不同
-        // Capacitor 版本上签名不一致导致编译失败
-        let arr = call.getArray("paths")
-        let count = arr?.count ?? 0
+        // Capacitor 6 里 JSArray 就是 [JSValue]，没有 getString，只能逐个 as? String
+        let arr = call.getArray("paths") ?? []
         var rels: [String] = []
-        for i in 0..<count {
-            if let s = arr?.getString(i), !s.isEmpty { rels.append(s) }
+        for item in arr {
+            if let s = item as? String, !s.isEmpty { rels.append(s) }
         }
         guard !rels.isEmpty else {
             call.reject("EMPTY_LIST")
@@ -444,12 +446,14 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
                 let attrs = try? fm.attributesOfItem(atPath: dest.path)
                 let size = (attrs?[.size] as? Int) ?? 0
                 DispatchQueue.main.async {
-                    call.resolve([
-                        "path": "exports/" + name,
-                        "name": name,
-                        "count": entries.count,
-                        "size": size
-                    ])
+                    // 混类型字典字面量会让 Swift 类型检查超时（实测报
+                    // "unable to type-check in reasonable time"），拆开赋值
+                    var ret: [String: Any] = [:]
+                    ret["path"] = "exports/" + name
+                    ret["name"] = name
+                    ret["count"] = entries.count
+                    ret["size"] = size
+                    call.resolve(ret)
                 }
             } catch {
                 call.reject("ZIP_FAILED: " + error.localizedDescription)
@@ -520,13 +524,23 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
         return crc ^ 0xFFFF_FFFF
     }
 
-    /// MS-DOS 时间戳（zip 头里用的那个）
+    /// MS-DOS 时间戳（zip 头里用的那个）。
+    /// 所有位运算都先落到 Int 再截断——写成一行嵌套表达式会让
+    /// Swift 的类型检查器超时（error: unable to type-check in reasonable time）。
     static func dosStamp(_ d: Date) -> (time: UInt16, date: UInt16) {
         let c = Calendar(identifier: .gregorian)
             .dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)
-        let year = max(1980, c.year ?? 2024)
-        let date = UInt16(((year - 1980) << 9) | (((c.month ?? 1) & 0xF) << 5) | ((c.day ?? 1) & 0x1F))
-        let time = UInt16((((c.hour ?? 0) & 0x1F) << 11) | (((c.minute ?? 0) & 0x3F) << 5) | (((c.second ?? 0) / 2) & 0x1F))
+        let y: Int = max(1980, c.year ?? 2024) - 1980
+        let mo: Int = (c.month ?? 1) & 0xF
+        let dy: Int = (c.day ?? 1) & 0x1F
+        let dateBits: Int = (y << 9) | (mo << 5) | dy
+        let date = UInt16(truncatingIfNeeded: dateBits)
+
+        let hh: Int = (c.hour ?? 0) & 0x1F
+        let mi: Int = (c.minute ?? 0) & 0x3F
+        let ss: Int = ((c.second ?? 0) / 2) & 0x1F
+        let timeBits: Int = (hh << 11) | (mi << 5) | ss
+        let time = UInt16(truncatingIfNeeded: timeBits)
         return (time, date)
     }
 
@@ -639,13 +653,10 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
         registered = true
         print("[AlbumAuth] registered")
 
-        // ProMotion：WebView 的 scrollView 默认按 60Hz 走，
-        // 显式给到 120Hz。真正解锁还需要 Info.plist 里的
-        // CADisableMinimumFrameDurationOnPhone = YES，两者缺一不可。
-        if #available(iOS 15.0, *), let wv = root.webView {
-            wv.scrollView.preferredFrameRateRange =
-                CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        }
+        // ProMotion 由 Info.plist 的 CADisableMinimumFrameDurationOnPhone 解锁，
+        // WKWebView 自身会跟随系统刷新率。
+        // 注意：UIScrollView.preferredFrameRateRange 在部分 SDK 上并不存在，
+        // 直接设置会编译失败，这里不再尝试。
 
         if let wv = root.webView, wv.url != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
