@@ -9,8 +9,23 @@
   const isNative = !!(Cap && typeof Cap.isNativePlatform === 'function' && Cap.isNativePlatform());
   const P = (Cap && Cap.Plugins) || {};
 
-  const has = (name) => Boolean(P[name]);
-  const plug = (name) => P[name];
+  /**
+   * 插件代理。
+   * AlbumAuth 是编译期注入的本地方案：iOS 的 registerPluginInstance 发生在
+   * WebView 已加载之后，JSExport 追加的 user script 对当前页面不会重跑，
+   * 因此 Cap.Plugins.AlbumAuth 可能缺席。此时用 Capacitor.registerPlugin 造一个
+   * 同名代理，调用仍会按 pluginId 落到原生已注册的实例上。
+   */
+  const LATE_PLUGINS = { AlbumAuth: 1 };
+
+  const has = (name) => Boolean(P[name]) || (isNative && LATE_PLUGINS[name] === 1);
+  const plug = (name) => {
+    if (P[name]) return P[name];
+    if (isNative && LATE_PLUGINS[name] === 1 && Cap && typeof Cap.registerPlugin === 'function') {
+      try { return Cap.registerPlugin(name); } catch (e) { return undefined; }
+    }
+    return undefined;
+  };
 
   /* ---------------- 键值存储 ---------------- */
   const kv = {
