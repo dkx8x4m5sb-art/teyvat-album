@@ -251,6 +251,7 @@
     state.layout = window.innerWidth > window.innerHeight ? 'spread' : 'single';
     renderPages(false);
     saveProgress(b, state.page);
+    if (b.demo) toast('未登录：当前是空白页模板，登录后才会加载本书正文', 3600);
     if (b.bgm) Music.play({ chapterSrc: b.bgm, chapterName: b.title });
     else Music.play({});
   }
