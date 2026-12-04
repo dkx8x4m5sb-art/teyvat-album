@@ -23,10 +23,56 @@ jobs:
       - name: 生成 iOS 工程
         run: npx cap add ios
 
+      # 直接把 .swift 拷进目录不会进 Xcode target（pbxproj 不认识新文件），
+      # 因此把插件源码并进本来就在 target 里的 AppDelegate.swift，
+      # 再在启动时把实例注册到 bridge 上（Capacitor 官方要求显式 registerPluginInstance）。
       - name: 注入登录插件
         run: |
-          cp native/ios/AlbumAuthPlugin.swift ios/App/App/
-          ls -l ios/App/App/
+          python3 - <<'PY'
+          import sys
+
+          src = open('native/ios/AlbumAuthPlugin.swift', encoding='utf-8').read()
+          # 并进 AppDelegate 后，导入语句只能出现在文件首部，先剥掉
+          src = "\n".join(l for l in src.splitlines() if not l.startswith("import "))
+
+          p = 'ios/App/App/AppDelegate.swift'
+          s = open(p, encoding='utf-8').read()
+
+          if 'AlbumAuthPlugin' in s:
+              print('already injected')
+              sys.exit(0)
+
+          if 'import WebKit' not in s:
+              s = s.replace('import Capacitor', 'import Capacitor\nimport WebKit', 1)
+
+          boot = '''
+              // --- AlbumAuth：CI 注入的本地插件注册 ---
+              NotificationCenter.default.addObserver(
+                  forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+              ) { _ in
+                  if AlbumAuthPlugin.registered { return }
+                  guard let scene = UIApplication.shared.connectedScenes
+                              .compactMap({ $0 as? UIWindowScene }).first,
+                        let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                                  as? CAPBridgeViewController,
+                        let b = root.bridge else { return }
+                  b.registerPluginInstance(AlbumAuthPlugin())
+                  AlbumAuthPlugin.registered = true
+                  print("[AlbumAuth] registered")
+              }
+          '''
+
+          anchor = '        // Override point for customization after application launch.'
+          if anchor in s:
+              s = s.replace(anchor, anchor + boot, 1)
+          else:
+              raise SystemExit('AppDelegate 模板变了，找不到注入锚点')
+
+          s = s + "\n\n" + src
+          open(p, 'w', encoding='utf-8').write(s)
+          print('injected:', len(src), 'bytes')
+          PY
+          grep -n "AlbumAuth" ios/App/App/AppDelegate.swift | head -5
 
       - name: 补丁 Info.plist（横竖屏）
         run: |
