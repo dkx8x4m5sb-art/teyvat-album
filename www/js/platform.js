@@ -18,10 +18,15 @@
    */
   const LATE_PLUGINS = { AlbumAuth: 1 };
 
-  const has = (name) => Boolean(P[name]) || (isNative && LATE_PLUGINS[name] === 1);
+  const canLateRegister = (name) =>
+    isNative && LATE_PLUGINS[name] === 1 && Cap && typeof Cap.registerPlugin === 'function';
+
+  // has 与 plug 必须一致：出现过 has=true 而 plug 返回 undefined，
+  // 结果 login 里 plug().open 直接抛 "undefined is not an object"
+  const has = (name) => Boolean(P[name]) || canLateRegister(name);
   const plug = (name) => {
     if (P[name]) return P[name];
-    if (isNative && LATE_PLUGINS[name] === 1 && Cap && typeof Cap.registerPlugin === 'function') {
+    if (canLateRegister(name)) {
       try { return Cap.registerPlugin(name); } catch (e) { return undefined; }
     }
     return undefined;
@@ -193,33 +198,36 @@
   const auth = {
     /** 是否具备应用内登录通道（原生插件 AlbumAuth） */
     get available() {
-      return has('AlbumAuth');
+      return Boolean(plug('AlbumAuth'));
     },
     /**
      * 打开应用内登录页，用户登录后由原生层回传 cookie 串。
      * 返回 { ok, cookie } 或 { ok:false, reason }
      */
     async login(url) {
-      if (!has('AlbumAuth')) return { ok: false, reason: 'unsupported' };
+      const p = plug('AlbumAuth');
+      if (!p || typeof p.open !== 'function') return { ok: false, reason: 'unsupported' };
       try {
-        const r = await plug('AlbumAuth').open({ url });
+        const r = await p.open({ url });
         return { ok: !!(r && r.cookie), cookie: r && r.cookie, reason: r && r.reason };
       } catch (e) {
         return { ok: false, reason: 'error', message: e && e.message };
       }
     },
     async logout() {
-      if (!has('AlbumAuth')) return { ok: true };
+      const p = plug('AlbumAuth');
+      if (!p || typeof p.clear !== 'function') return { ok: true };
       try {
-        await plug('AlbumAuth').clear();
+        await p.clear();
       } catch (e) { /* 忽略 */ }
       return { ok: true };
     },
     /** 从原生 Cookie 容器里直接读一次（用于启动时判断已登录） */
     async peek() {
-      if (!has('AlbumAuth')) return '';
+      const p = plug('AlbumAuth');
+      if (!p || typeof p.read !== 'function') return '';
       try {
-        const r = await plug('AlbumAuth').read();
+        const r = await p.read();
         return (r && r.cookie) || '';
       } catch (e) {
         return '';
