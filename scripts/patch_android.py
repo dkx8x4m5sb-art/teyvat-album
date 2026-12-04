@@ -6,6 +6,7 @@
 """
 import glob
 import os
+import re
 import sys
 
 APP_ID = "com.teyvat.album"
@@ -96,11 +97,20 @@ def free_orientation() -> int:
     with open(MANIFEST, encoding="utf-8") as f:
         s = f.read()
     before = s
+
+    # Capacitor 模板默认锁竖屏，改成不指定，交给系统与前端 screenOrientation 插件
     s = s.replace('android:screenOrientation="portrait"', 'android:screenOrientation="unspecified"')
-    s = s.replace(
-        'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"',
-        'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|screenOrientation"',
-    )
+
+    # configChanges 只接受窗口配置项。screenOrientation 是 activity 属性，
+    # 误写进 configChanges 会让 AAPT 报 "incompatible with attribute configChanges"
+    # （v4 构建就是这么挂的），这里统一剔除。
+    def clean(m):
+        flags = [f.strip() for f in m.group(1).split("|") if f.strip()]
+        flags = [f for f in flags if f != "screenOrientation"]
+        return 'android:configChanges="%s"' % "|".join(flags)
+
+    s = re.sub(r'android:configChanges="([^"]*)"', clean, s)
+
     if s != before:
         with open(MANIFEST, "w", encoding="utf-8") as f:
             f.write(s)
