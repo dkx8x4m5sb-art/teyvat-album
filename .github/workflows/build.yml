@@ -9,7 +9,7 @@ jobs:
   # ---------------------------------------------------------------- iOS
   ios:
     name: iOS · 未签名 IPA
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -163,31 +163,66 @@ jobs:
       - name: 生成 Android 工程
         run: npx cap add android
 
+      - name: 查看生成结构
+        run: |
+          find android/app/src/main/java -maxdepth 6 -type f | head -20
+          ls -l android/app/src/main/AndroidManifest.xml
+
       - name: 注入登录插件并注册
         run: |
+          set -x
           PKG=android/app/src/main/java/com/teyvat/album
           mkdir -p "$PKG"
           cp native/android/AlbumAuthPlugin.java "$PKG/"
           python3 - <<'PY'
-          import re, os
-          p = 'android/app/src/main/java/com/teyvat/album/MainActivity.java'
+          import glob, os, sys
+
+          pkg = 'android/app/src/main/java/com/teyvat/album'
+          cands = glob.glob(pkg + '/MainActivity.*')
+          print('found:', cands)
+          if not cands:
+              # Capacitor 模板没生成时自己补一个
+              p = pkg + '/MainActivity.java'
+              open(p, 'w', encoding='utf-8').write(
+                  'package com.teyvat.album;\n\n'
+                  'import com.getcapacitor.BridgeActivity;\n\n'
+                  'public class MainActivity extends BridgeActivity {\n'
+                  '    @Override\n'
+                  '    public void onCreate(android.os.Bundle savedInstanceState) {\n'
+                  '        registerPlugin(AlbumAuthPlugin.class);\n'
+                  '        super.onCreate(savedInstanceState);\n'
+                  '    }\n'
+                  '}\n')
+              print('created MainActivity.java')
+              sys.exit(0)
+
+          p = cands[0]
           src = open(p, encoding='utf-8').read()
-          line = '        registerPlugin(AlbumAuthPlugin.class);\n'
-          if 'registerPlugin(AlbumAuthPlugin.class)' not in src:
-              if 'super.onCreate(savedInstanceState);' in src:
-                  src = src.replace('super.onCreate(savedInstanceState);',
-                                    line + '        super.onCreate(savedInstanceState);', 1)
-              else:
-                  src = src.replace(
-                      'public class MainActivity extends BridgeActivity {}',
-                      'public class MainActivity extends BridgeActivity {\n'
-                      '    @Override\n'
-                      '    public void onCreate(android.os.Bundle savedInstanceState) {\n'
-                      '        registerPlugin(AlbumAuthPlugin.class);\n'
-                      '        super.onCreate(savedInstanceState);\n'
-                      '    }\n'
-                      '}')
-              open(p, 'w', encoding='utf-8').write(src)
+          if 'AlbumAuthPlugin' in src:
+              print('already registered')
+              sys.exit(0)
+
+          if p.endswith('.kt'):
+              src = src.replace(
+                  'super.onCreate(savedInstanceState)',
+                  'registerPlugin(AlbumAuthPlugin::class.java)\n        super.onCreate(savedInstanceState)', 1)
+          elif 'super.onCreate(savedInstanceState);' in src:
+              src = src.replace(
+                  'super.onCreate(savedInstanceState);',
+                  'registerPlugin(AlbumAuthPlugin.class);\n        super.onCreate(savedInstanceState);', 1)
+          else:
+              src = src.replace(
+                  'public class MainActivity extends BridgeActivity {}',
+                  'public class MainActivity extends BridgeActivity {\n'
+                  '    @Override\n'
+                  '    public void onCreate(android.os.Bundle savedInstanceState) {\n'
+                  '        registerPlugin(AlbumAuthPlugin.class);\n'
+                  '        super.onCreate(savedInstanceState);\n'
+                  '    }\n'
+                  '}')
+
+          open(p, 'w', encoding='utf-8').write(src)
+          print('patched', p)
           print(src)
           PY
 
