@@ -1,0 +1,282 @@
+/* ==========================================================================
+   platform.js —— 运行环境适配层
+   原生（Capacitor）与浏览器共用同一套 UI，差异全部收敛在此处。
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  const Cap = window.Capacitor;
+  const isNative = !!(Cap && typeof Cap.isNativePlatform === 'function' && Cap.isNativePlatform());
+  const P = (Cap && Cap.Plugins) || {};
+
+  const has = (name) => Boolean(P[name]);
+  const plug = (name) => P[name];
+
+  /* ---------------- 键值存储 ---------------- */
+  const kv = {
+    async get(key, fallback) {
+      try {
+        if (has('Preferences')) {
+          const r = await plug('Preferences').get({ key });
+          return r && r.value != null ? r.value : fallback;
+        }
+        const v = localStorage.getItem('ta:' + key);
+        return v == null ? fallback : v;
+      } catch (e) {
+        return fallback;
+      }
+    },
+    async set(key, value) {
+      try {
+        if (has('Preferences')) return await plug('Preferences').set({ key, value: String(value) });
+        localStorage.setItem('ta:' + key, String(value));
+      } catch (e) { /* 忽略 */ }
+    },
+    async del(key) {
+      try {
+        if (has('Preferences')) return await plug('Preferences').remove({ key });
+        localStorage.removeItem('ta:' + key);
+      } catch (e) { /* 忽略 */ }
+    },
+  };
+
+  /* ---------------- 网络 ----------------
+     原生走 CapacitorHttp：由系统 HTTP 栈发出，不受 WebView 的 CORS 限制，
+     并且与 WebView 共用 Cookie 容器（iOS URLSession / Android OkHttp CookieJar）。
+     浏览器下退化为 fetch + credentials:include。                          */
+  async function request(opts) {
+    const { url, method = 'GET', headers = {}, data, timeout = 20000 } = opts;
+    if (has('CapacitorHttp')) {
+      const r = await plug('CapacitorHttp').request({
+        url, method, headers, data,
+        connectTimeout: timeout,
+        readTimeout: timeout,
+        responseType: 'text',
+      });
+      return { status: r.status, body: r.data, headers: r.headers || {} };
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeout);
+    try {
+      const res = await fetch(url, {
+        method, headers,
+        body: method === 'GET' ? undefined : data,
+        credentials: 'include',
+        signal: ctrl.signal,
+      });
+      const body = await res.text();
+      return { status: res.status, body, headers: Object.fromEntries(res.headers) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const s = String(fr.result || '');
+        resolve(s.slice(s.indexOf(',') + 1));
+      };
+      fr.onerror = reject;
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  /** 取二进制资源，统一返回 { b64, mime } */
+  async function fetchBinary(url, timeout = 30000) {
+    if (has('CapacitorHttp')) {
+      const r = await plug('CapacitorHttp').request({
+        url, method: 'GET', responseType: 'blob',
+        connectTimeout: timeout, readTimeout: timeout,
+      });
+      const d = r.data;
+      if (typeof d === 'string') {
+        const mime = (r.headers && (r.headers['content-type'] || r.headers['Content-Type'])) || 'image/jpeg';
+        return { b64: d, mime };
+      }
+      return { b64: await blobToBase64(d), mime: (d && d.type) || 'image/jpeg' };
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeout);
+    try {
+      const res = await fetch(url, { credentials: 'include', signal: ctrl.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      return { b64: await blobToBase64(blob), mime: blob.type || 'image/jpeg' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /* ---------------- 文件 ---------------- */
+  const FS = () => plug('Filesystem');
+  const DIR = () => (isNative && FS() ? 'DATA' : 'DOCUMENTS');
+
+  const fs = {
+    async ensureDir(dir) {
+      if (!isNative || !FS()) return;
+      try {
+        await FS().mkdir({ path: dir, directory: DIR(), recursive: true });
+      } catch (e) { /* 已存在 */ }
+    },
+    /** 以 base64 写入；浏览器下抛错，由调用方跳过 */
+    async writeBase64(path, b64) {
+      if (!isNative || !FS()) throw new Error('NO_FS');
+      const slash = path.lastIndexOf('/');
+      if (slash > 0) await this.ensureDir(path.slice(0, slash));
+      await FS().writeFile({ path, data: b64, directory: DIR(), recursive: true });
+      return path;
+    },
+    async readBase64(path) {
+      if (!isNative || !FS()) return null;
+      try {
+        const r = await FS().readFile({ path, directory: DIR() });
+        return r.data;
+      } catch (e) {
+        return null;
+      }
+    },
+    async exists(path) {
+      if (!isNative || !FS()) return false;
+      try {
+        await FS().stat({ path, directory: DIR() });
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
+    async remove(path) {
+      if (!isNative || !FS()) return;
+      try {
+        await FS().deleteFile({ path, directory: DIR() });
+      } catch (e) { /* 忽略 */ }
+    },
+    async rmdir(path) {
+      if (!isNative || !FS()) return;
+      try {
+        await FS().rmdir({ path, directory: DIR(), recursive: true });
+      } catch (e) { /* 忽略 */ }
+    },
+    /** 本地路径 → 可直接放进 <img src> 的 URL */
+    toSrc(path) {
+      if (!isNative || !Cap.convertFileSrc) return '';
+      return Cap.convertFileSrc(path, DIR());
+    },
+    async usage() {
+      if (!isNative || !FS()) return null;
+      try {
+        const r = await FS().readdir({ path: '', directory: DIR() });
+        return r.files.length;
+      } catch (e) {
+        return null;
+      }
+    },
+  };
+
+  /* ---------------- 账号 ---------------- */
+  const auth = {
+    /** 是否具备应用内登录通道（原生插件 AlbumAuth） */
+    get available() {
+      return has('AlbumAuth');
+    },
+    /**
+     * 打开应用内登录页，用户登录后由原生层回传 cookie 串。
+     * 返回 { ok, cookie } 或 { ok:false, reason }
+     */
+    async login(url) {
+      if (!has('AlbumAuth')) return { ok: false, reason: 'unsupported' };
+      try {
+        const r = await plug('AlbumAuth').open({ url });
+        return { ok: !!(r && r.cookie), cookie: r && r.cookie, reason: r && r.reason };
+      } catch (e) {
+        return { ok: false, reason: 'error', message: e && e.message };
+      }
+    },
+    async logout() {
+      if (!has('AlbumAuth')) return { ok: true };
+      try {
+        await plug('AlbumAuth').clear();
+      } catch (e) { /* 忽略 */ }
+      return { ok: true };
+    },
+    /** 从原生 Cookie 容器里直接读一次（用于启动时判断已登录） */
+    async peek() {
+      if (!has('AlbumAuth')) return '';
+      try {
+        const r = await plug('AlbumAuth').read();
+        return (r && r.cookie) || '';
+      } catch (e) {
+        return '';
+      }
+    },
+  };
+
+  /* ---------------- 其他 ---------------- */
+  async function openExternal(url) {
+    if (!/^https?:\/\//i.test(String(url))) return;
+    try {
+      if (has('Browser')) return await plug('Browser').open({ url });
+      if (isNative && Cap.openExternal) return await Cap.openExternal(url);
+      window.open(url, '_blank', 'noopener');
+    } catch (e) {
+      window.open(url, '_blank', 'noopener');
+    }
+  }
+
+  const orientation = {
+    async lock(mode) {
+      // mode: 'portrait' | 'auto'
+      try {
+        if (has('ScreenOrientation')) {
+          if (mode === 'auto') await plug('ScreenOrientation').unlock();
+          else await plug('ScreenOrientation').lock({ orientation: 'portrait' });
+          return true;
+        }
+      } catch (e) { /* 忽略 */ }
+      return false;
+    },
+  };
+
+  async function shareFile(path, title) {
+    try {
+      if (has('Share')) {
+        const uri = await FS().getUri({ path, directory: DIR() });
+        await plug('Share').share({ title, url: uri.uri, dialogTitle: title });
+        return true;
+      }
+    } catch (e) { /* 忽略 */ }
+    return false;
+  }
+
+  const info = {
+    platform: isNative ? (Cap.getPlatform && Cap.getPlatform()) : 'web',
+    native: isNative,
+    version: '0.1.0',
+  };
+
+  function on(event, cb) {
+    if (!isNative || !has('App')) return () => {};
+    try {
+      const h = plug('App').addListener(event, cb);
+      return () => h && h.remove && h.remove();
+    } catch (e) {
+      return () => {};
+    }
+  }
+
+  window.B = {
+    isNative,
+    info,
+    kv,
+    request,
+    fetchBinary,
+    fs,
+    auth,
+    openExternal,
+    orientation,
+    shareFile,
+    on,
+    has,
+  };
+})();

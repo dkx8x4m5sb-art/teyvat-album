@@ -1,0 +1,174 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # ---------------------------------------------------------------- iOS
+  ios:
+    name: iOS · 未签名 IPA
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 安装依赖
+        run: npm install --no-audit --no-fund
+
+      - name: 生成 iOS 工程
+        run: npx cap add ios
+
+      - name: 注入登录插件
+        run: |
+          cp native/ios/AlbumAuthPlugin.swift ios/App/App/
+          ls -l ios/App/App/
+
+      - name: 补丁 Info.plist（横竖屏）
+        run: |
+          python3 - <<'PY'
+          import plistlib, os
+          p = 'ios/App/App/Info.plist'
+          with open(p, 'rb') as f:
+              d = plistlib.load(f)
+
+          orients = [
+              'UIInterfaceOrientationPortrait',
+              'UIInterfaceOrientationLandscapeLeft',
+              'UIInterfaceOrientationLandscapeRight',
+          ]
+          d['UISupportedInterfaceOrientations'] = orients
+          d['UISupportedInterfaceOrientations~ipad'] = [
+              'UIInterfaceOrientationPortrait',
+              'UIInterfaceOrientationPortraitUpsideDown',
+              'UIInterfaceOrientationLandscapeLeft',
+              'UIInterfaceOrientationLandscapeRight',
+          ]
+          d['UIRequiresFullScreen'] = False
+          d.setdefault('NSAppTransportSecurity', {})
+          d['NSAppTransportSecurity']['NSAllowsArbitraryLoads'] = False
+
+          with open(p, 'wb') as f:
+              plistlib.dump(d, f)
+          print('orientation patched')
+          PY
+
+      - name: 同步 Web 资源
+        run: npx cap sync ios
+
+      - name: CocoaPods
+        run: |
+          cd ios/App
+          pod install --repo-update || pod install
+
+      - name: xcodebuild（关闭签名）
+        run: |
+          cd ios/App
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            -quiet
+
+      - name: 打包未签名 IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R ios/App/build/Build/Products/Release-iphoneos/App.app out/Payload/
+          cd out
+          zip -qry TeyvatAlbum-unsigned.ipa Payload
+          ls -lh TeyvatAlbum-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeyvatAlbum-ios-unsigned
+          path: out/TeyvatAlbum-unsigned.ipa
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Android
+  android:
+    name: Android · APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 安装依赖
+        run: npm install --no-audit --no-fund
+
+      - name: 生成 Android 工程
+        run: npx cap add android
+
+      - name: 注入登录插件并注册
+        run: |
+          PKG=android/app/src/main/java/com/teyvat/album
+          mkdir -p "$PKG"
+          cp native/android/AlbumAuthPlugin.java "$PKG/"
+          python3 - <<'PY'
+          import re, os
+          p = 'android/app/src/main/java/com/teyvat/album/MainActivity.java'
+          src = open(p, encoding='utf-8').read()
+          line = '        registerPlugin(AlbumAuthPlugin.class);\n'
+          if 'registerPlugin(AlbumAuthPlugin.class)' not in src:
+              if 'super.onCreate(savedInstanceState);' in src:
+                  src = src.replace('super.onCreate(savedInstanceState);',
+                                    line + '        super.onCreate(savedInstanceState);', 1)
+              else:
+                  src = src.replace(
+                      'public class MainActivity extends BridgeActivity {}',
+                      'public class MainActivity extends BridgeActivity {\n'
+                      '    @Override\n'
+                      '    public void onCreate(android.os.Bundle savedInstanceState) {\n'
+                      '        registerPlugin(AlbumAuthPlugin.class);\n'
+                      '        super.onCreate(savedInstanceState);\n'
+                      '    }\n'
+                      '}')
+              open(p, 'w', encoding='utf-8').write(src)
+          print(src)
+          PY
+
+      - name: Manifest（横竖屏 + 明文）
+        run: |
+          python3 - <<'PY'
+          import re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace('android:screenOrientation="portrait"', 'android:screenOrientation="unspecified"')
+          s = s.replace('android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"',
+                        'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|screenOrientation"')
+          open(p, 'w', encoding='utf-8').write(s)
+          print('manifest patched')
+          PY
+
+      - name: 同步 Web 资源
+        run: npx cap sync android
+
+      - name: Gradle 构建
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeyvatAlbum-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

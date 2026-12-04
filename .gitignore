@@ -1,0 +1,10 @@
+node_modules/
+ios/
+android/
+out/
+*.ipa
+*.apk
+.DS_Store
+*.log
+.vscode/
+.idea/

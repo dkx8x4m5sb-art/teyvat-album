@@ -1,3 +1,163 @@
-# teyvat-album
+# 果壳里的提瓦特 · Teyvat Album
 
-果壳里的提瓦特 · 粉丝自制设定集阅读器
+《原神》官方活动「果壳里的提瓦特」纪念册的移动端阅读器。iOS / Android 双端，基于 Capacitor 封装，未签名 IPA 由 GitHub Actions 产出。
+
+> **粉丝自制，非官方应用，不参与任何盈利。** 界面美术、设定集内容与音乐版权归米哈游（miHoYo / HoYoverse）所有，按米哈游同人创作约定使用，仅供个人阅读与欣赏，请勿二次分发或商用。
+
+---
+
+## 一、设计原则：只用官方原图
+
+上一版的界面纹样是自己画的 SVG，这一版全部换成了活动页下发的原图——没有一处自绘插画、自绘花纹。
+
+素材从 `act.mihoyo.com/ys/event/e20261204album/` 的活动包中提取（PIXI 把美术打进 `images/` 与 `medias/`，文件名带 webpack 哈希）。共下载 66 个资源，按用途筛出 22 个进包：
+
+| 文件 | 活动页原路径 | 用在哪 |
+|---|---|---|
+| `bg-room.jpg` | `images/room_bg.55675808..jpg` | 书架页整屏背景：红墙、护墙板、左侧木柱 |
+| `bg-desk.png` | `images/reader-mobile-background.dc1ba396..png` | 阅读器桌面衬底 |
+| `page-frame.png` | `images/reader-mobile-frame.0b6e0492..png` | 演示页的纸页框（双层棕边 + 四角铜件 + 底部丝带） |
+| `paper-panel.png` | `images/panel.cc16a910..png` | 启动页卡片：米色纸、撕纸边、邮票、书签丝带 |
+| `book-plate.png` | `images/bk_fengming.e37e5e8a..png` | 书封纸纹（柔光叠加） |
+| `book-cover-locked.png` | `images/book-cover-locked.4c9c26eb..png` | 「下一卷」未开放卡 |
+| `book-corner.png` | `images/book-corner.f9b2b539..png` | 书卡四角铜件 |
+| `card-frame.png` | 从锁定封面左上角裁出并抠底 | 书封上的纸相框（内部透明，可叠任意封面图） |
+| `crest.png` | `images/notifications.90589b10..png` | 圆形徽章按钮、封面藏书章 |
+| `frame-a/b/c.png` | `images/index_img_a/b/c` | 无封面时的占位画作 |
+| `art-traveler-b.png` | `images/main_img_c.df4bacf1..png` | 《旅行者》封面小图 |
+| `art-paimon-a.png` | `images/main_img_b.8dca8fb6..png` | 《派蒙》封面小图 |
+| `theme.mp3` | `medias/eternal-anamnesis.5d618b38..mp3` | 启动与书架背景音乐（活动页原声，5.3 MB） |
+| `pages/*.jpg` | 由 `page-frame` + 上述画作合成 | 演示用设定集内页（A4 比例） |
+
+其余原始素材（书架、窗帘、柜子、门廊等 40 余件）留在 `www/assets` 之外的抓取目录里，未打进包体。
+
+### 书卡的构成
+
+书卡不是一张图，是用官方素材拼的：
+
+```
+书页厚度条（CSS 纸边） → 书脊（深蓝渐变 + 竖排书名）
+                        → 封面（蓝渐变 + book-plate 柔光纸纹）
+                             ├ 纸相框 card-frame.png（叠官方画作）
+                             ├ 四角铜件 book-corner.png（旋转复用）
+                             └ 藏书章 crest.png
+```
+
+未开放的卷册直接用 `book-cover-locked.png` 整图（暗红封皮 + 问号菱形纹 + 米色相框），叠「2027 年 1 月 6 日 20:00 开启」。
+
+---
+
+## 二、它做什么
+
+| 能力 | 说明 |
+|---|---|
+| 应用内登录 | 原生插件承载 WKWebView / Android WebView 打开官方活动页，登录完成后读取米游社域 Cookie 回传给 JS |
+| 图书式阅读 | 竖屏单页、横屏双页跨页；点边缘翻页，底部滑杆直达任意页；记住上次读到第几页 |
+| 图片放大 | 全屏查看器支持双指捏合、双击、滚轮、拖动，1×–6× |
+| 时段换肤 | 按设备时间切黎明 / 白昼 / 黄昏 / 夜晚：房间的光照色温、书卡亮度、界面点缀随之变化 |
+| 音乐 | 启动即播活动页原声《Eternal Anamnesis》；进入某卷时优先切到该卷自带的 `chapter_bgm`；音质档位影响合成兜底链路 |
+| 启动自动同步 | 登录态下静默拉取接口，比对已有页，只补差异图 |
+| 单页 / 整卷导出 | 查看器保存单张原图；阅读器右上角导出整卷，走系统分享面板 |
+
+---
+
+## 三、界面的四个状态
+
+| 界面 | 构成 |
+|---|---|
+| 启动 | 米色纸卡（官方 panel）+ 圆形徽章 + 标题 + 进度金线 + 底部同人声明 |
+| 书架 | 红墙房间 + 竖排垂挂书签（继续阅读）+ 横放的书卡列表 + 右侧竖排圆钮 + 官方预告下一卷 |
+| 阅读 | 深色桌面 + A4 纸页 + 顶部书名/页码 + 底部滑杆；横屏自动摊成双页 |
+| 设置 | 深红纸面板 + 金色控件，与书架同光源 |
+
+色彩 token 仍取自原神官网实测（主金 `rgb(219,177,125)`、深棕 `rgb(55,53,52)`、米白 `rgb(245,240,228)`、滚动条 4px），按钮沿用官网的斜切角 + 金描边。详见 `docs/genshin-site-tokens.md`。
+
+---
+
+## 四、目录
+
+```
+teyvat-album/
+├─ www/                     前端（纯静态，无构建步骤）
+│  ├─ index.html
+│  ├─ css/style.css         四时段光照 + 书卡 + 纸面板
+│  ├─ assets/               官方原图 22 件 + pages/ 合成演示页
+│  └─ js/
+│     ├─ platform.js        Capacitor / 浏览器 适配层
+│     ├─ api.js             官方接口 + 字段规范化
+│     ├─ library.js         本地书库、增量同步、导出
+│     ├─ mock.js            演示数据（引用官方画作）
+│     ├─ music.js           音乐引擎（原声 → 合成兜底）
+│     └─ app.js             界面与手势
+├─ native/
+│  ├─ ios/AlbumAuthPlugin.swift    应用内登录（WKWebView）
+│  └─ android/AlbumAuthPlugin.java  应用内登录（WebView Dialog）
+├─ capacitor.config.json
+└─ .github/workflows/build.yml      iOS 未签名 IPA + Android APK
+```
+
+`ios/` 与 `android/` 不入库，由 CI 用 `npx cap add` 生成，再把 `native/` 下的插件注入进去。
+
+---
+
+## 五、本地预览
+
+```bash
+npm run serve          # http://localhost:5180
+```
+
+浏览器里跑的是演示数据（官方画作合成的设定集页），用于验证排版、翻页、缩放、主题、设置。原生能力在浏览器下自动降级。
+
+---
+
+## 六、构建
+
+推送到 `main` 或手动触发 `Actions → Build → Run workflow`，两个产物：
+
+| 产物 | 路径 |
+|---|---|
+| `TeyvatAlbum-ios-unsigned.zip` | 内含 `TeyvatAlbum-unsigned.ipa` |
+| `TeyvatAlbum-android.zip` | 内含 `app-debug.apk` |
+
+iOS 侧用 `xcodebuild ... CODE_SIGNING_ALLOWED=NO` 关闭签名，再把 `.app` 塞进 `Payload/` 压成 ipa。
+
+### 未签名 IPA 怎么装
+
+iOS 不允许安装未签名应用，必须由第三方重签或依赖越狱环境：
+
+1. **TrollStore**（iOS 14.0–17.0，部分版本）：直接把 ipa 传入设备安装，无需证书。
+2. **Sideloadly / AltStore / 爱思**：用你自己的 Apple ID 重签，免费账号 7 天有效期。
+3. **自签工具（如 Esign）**：导入 ipa 后用企业证书或个人证书重签。
+
+Android 侧 `app-debug.apk` 可直接安装，需允许「安装未知来源应用」。
+
+---
+
+## 七、登录通道为什么这么做
+
+米游社没有公开 OAuth，登录只能发生在它自己的网页里。三个约束叠在一起：
+
+1. `act.mihoyo.com` 设了 `X-Frame-Options`，`<iframe>` 嵌不进来；
+2. `SFSafariViewController` / 系统浏览器用的是独立 Cookie 容器，登录完应用读不到；
+3. `CapacitorHttp` 在 iOS 走 `URLSession`，与 `WKWebView` 的 Cookie 容器并不互通。
+
+所以必须有一个**应用内、由我们持有**的 `WKWebView` / `WebView`：用户在里头登录，登录态落在应用自己的 Cookie 容器里，再由插件把 `mihoyo` 域的 Cookie 拼成请求头字符串回传。JS 侧把这份字符串显式挂到接口请求的 `cookie` 头上（`Api.savedCookie`），后续 `/index`、`/chapter/list` 才认得出身份。
+
+密码全程不经过本应用，应用只保存会话 Cookie。
+
+---
+
+## 八、已知限制
+
+- **原生工程与登录链路未在真机验证。** 开发环境没有 macOS 与 iOS SDK，也没有米游社账号。首次真机最可能出问题的是插件注册（iOS 靠 `CAPBridgedPlugin` 自动发现，Android 靠 CI 脚本改 `MainActivity`）。若点「登录账号」无反应，改 `native/` 下对应文件即可，不影响其他功能。
+- **接口字段解析只验证到「未登录被 `-100` 拦截」。** 成功返回后的字段映射依据活动包内 `chapter_{id}_content_{n}`、`chapter_{id}_title`、`chapter_bgm_{id}` 的用法编写，若实际有出入，改动集中在 `api.js` 的 `normalizeChapter()`。
+- **音乐只有一首官方曲。** 活动页仅下发一首 BGM，四时段的"换曲"实际是：有本地导入曲目时按时段选曲（文件名带 `dawn/day/dusk/night` 前缀），否则循环这首原声，再否则用 Web Audio 合成兜底。界面光照是真正按时段切换的。
+- **`theme.mp3` 随包分发。** 它来自活动页公开资源，为离线可用而缓存进包里。若版权方有异议，删除 `www/assets/theme.mp3` 即可，引擎会自动落到合成音，其他功能不受影响。
+
+---
+
+## 九、声明
+
+本项目为粉丝向工具，与米哈游无隶属关系，不参与任何盈利。「原神」「提瓦特」及相关名称、活动美术、设定集内容与音乐版权归米哈游所有，依米哈游同人创作约定作非商业使用。
+
+代码以 MIT 协议开源。同步所得的设定集内容仅供个人离线阅读，请勿用于商业用途、公开传播或二次分发。如有侵权，请联系删除。

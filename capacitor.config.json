@@ -1,0 +1,28 @@
+{
+  "appId": "com.teyvat.album",
+  "appName": "提瓦特纪念册",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0e14",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "android": {
+    "backgroundColor": "#0b0e14",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "backgroundColor": "#080b11"
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0b0e14",
+      "overlaysWebView": true
+    }
+  }
+}
