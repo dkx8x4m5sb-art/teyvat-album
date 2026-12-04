@@ -59,13 +59,14 @@
   }
 
   /* ---------------- 书架 ---------------- */
-  const PLACEHOLDERS = ['assets/frame-a.png', 'assets/frame-b.png', 'assets/frame-c.png'];
 
   function coverFor(b, i) {
     if (b.cover) return b.cover;
     const p = b.pages && b.pages[0];
-    if (p && (p.src || p.url)) return p.src || p.url;
-    return PLACEHOLDERS[(i || 0) % PLACEHOLDERS.length];
+    const src = p && (p.src || p.url);
+    // 空白页模板不能当封面用，宁可留空框
+    if (src && src.indexOf('reader-mobile-frame') < 0) return src;
+    return '';
   }
 
   function bookCard(b, i) {
@@ -74,25 +75,18 @@
     el.style.animationDelay = (i * 80) + 'ms';
     const title = b.title || '未命名';
     const en = String(b.en || b.subtitle || 'TEYVAT ALBUM').toUpperCase().slice(0, 24);
+    const cover = coverFor(b, i);
     el.innerHTML = `
       <div class="spine"><b>${title}</b></div>
       <div class="face">
         <div class="face-title">${title}</div>
         <div class="face-en">${en}</div>
-        <img class="stamp" src="assets/crest.png" alt="">
         <div class="pic">
-          <img class="shot" alt="" loading="lazy">
+          ${cover ? `<img class="shot" src="${cover}" alt="" loading="lazy">` : '<span class="pic-ph"></span>'}
           <img class="frame" src="assets/card-frame.png" alt="">
         </div>
-        <div class="face-foot"><span>${b.pageCount || 0} 页</span><i>·</i><span>${b.volume || '第一卷'}</span></div>
       </div>
       <i class="cnr a"></i><i class="cnr b"></i><i class="cnr c"></i><i class="cnr d"></i>`;
-    const img = el.querySelector('.shot');
-    img.onerror = () => {
-      const p = b.pages && b.pages[0];
-      if (p && p.url && img.src !== p.url) img.src = p.url;
-    };
-    img.src = coverFor(b, i);
     el.addEventListener('click', () => openBook(b));
     return el;
   }
