@@ -160,4 +160,31 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
             DispatchQueue.main.async { completion(str) }
         }
     }
+
+    // MARK: - 安装
+
+    /// 由 AppDelegate 在启动早期调用，把插件实例挂到 bridge 上。
+    ///
+    /// registerPluginInstance 内部用 JSExport 往 WKUserContentController 追加脚本，
+    /// 而 user script 只对「之后开始加载」的页面生效。一旦调用晚于 WebView 首次加载，
+    /// JS 侧就看不到 Cap.Plugins.AlbumAuth —— 表现就是登录按钮报插件不可用。
+    /// 因此注册完成后如果发现 WebView 已经加载过，主动 reload 一次。
+    static func install() {
+        if registered { return }
+        guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                        as? CAPBridgeViewController,
+              let bridge = root.bridge else { return }
+
+        bridge.registerPluginInstance(AlbumAuthPlugin())
+        registered = true
+        print("[AlbumAuth] registered")
+
+        if let wv = root.webView, wv.url != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                if wv.url != nil { wv.reload() }
+            }
+        }
+    }
 }
