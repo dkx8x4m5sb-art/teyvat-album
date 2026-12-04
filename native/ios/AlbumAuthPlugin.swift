@@ -274,8 +274,8 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
             let target = URL(string: "https://act.mihoyo.com/ys/event/e20261204album/index.html?game_biz=hk4e_cn")!
             wv.load(URLRequest(url: target))
 
-            // 12 秒兜底，避免网络异常时调用永久挂起
-            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            // 20 秒兜底，避免网络异常时调用永久挂起
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
                 guard let self = self, self.probeCall != nil else { return }
                 self.probeCall?.resolve(["ok": false, "message": "probe timeout"])
                 self.probeCall = nil
