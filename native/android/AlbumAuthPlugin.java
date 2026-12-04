@@ -23,6 +23,11 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONArray;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * AlbumAuth —— 应用内登录通道（Android）
  *
@@ -130,8 +135,11 @@ public class AlbumAuthPlugin extends Plugin {
 
     @PluginMethod
     public void read(PluginCall call) {
+        LinkedHashMap<String, String> pairs = currentPairs();
         JSObject ret = new JSObject();
-        ret.put("cookie", currentCookie());
+        ret.put("cookie", join(pairs));
+        ret.put("keys", new JSONArray(pairs.keySet()));
+        ret.put("count", pairs.size());
         call.resolve(ret);
     }
 
@@ -192,22 +200,49 @@ public class AlbumAuthPlugin extends Plugin {
         }
     }
 
-    private String currentCookie() {
+    /**
+     * 三个域的 Cookie 合并且按键去重。
+     * 直接拼接会出现同名键重复（ltuid_v2 在 .mihoyo.com 与 .miyoushe.com 各有一份），
+     * 服务端取到哪一个不确定，常见的后果就是「本地看起来已登录、接口仍返回 -100」。
+     * 这里以网关域（act.mihoyo.com）的值为准，先到先得。
+     */
+    private LinkedHashMap<String, String> currentPairs() {
+        LinkedHashMap<String, String> map = new LinkedHashMap<>();
+        String[] urls = {
+            "https://act.mihoyo.com",
+            "https://user.mihoyo.com",
+            "https://webstatic.mihoyo.com",
+            "https://act-hk4e-api.mihoyo.com"
+        };
         try {
-            String c1 = CookieManager.getInstance().getCookie("https://act.mihoyo.com");
-            String c2 = CookieManager.getInstance().getCookie("https://user.mihoyo.com");
-            String c3 = CookieManager.getInstance().getCookie("https://webstatic.mihoyo.com");
-            StringBuilder sb = new StringBuilder();
-            for (String c : new String[] {c1, c2, c3}) {
-                if (c != null && !c.isEmpty()) {
-                    if (sb.length() > 0) sb.append("; ");
-                    sb.append(c);
+            CookieManager cm = CookieManager.getInstance();
+            for (String u : urls) {
+                String c = cm.getCookie(u);
+                if (c == null || c.isEmpty()) continue;
+                for (String part : c.split(";")) {
+                    int eq = part.indexOf('=');
+                    if (eq <= 0) continue;
+                    String k = part.substring(0, eq).trim();
+                    String v = part.substring(eq + 1).trim();
+                    if (!map.containsKey(k)) map.put(k, v);
                 }
             }
-            return sb.toString();
-        } catch (Exception e) {
-            return "";
+        } catch (Exception ignored) {
         }
+        return map;
+    }
+
+    private String join(Map<String, String> m) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> e : m.entrySet()) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
+    }
+
+    private String currentCookie() {
+        return join(currentPairs());
     }
 
     private void closeDialog(Runnable after) {

@@ -14,13 +14,42 @@
   --paper-3: #d8c39c;
   --wall: #5a2f2e;
   --blue: #4a6b96;
+
+  /* 原神 UI 的标题字是汉仪文黑（85W 为特粗标题字重、55W 为正文）。
+     字体本身是汉仪字库的商业字，不随本仓库分发；这里只声明引用：
+     设备已安装（用户自行取得授权后安装）就直接命中，否则回退系统无衬线。 */
+  --display: "HYWenHei", "HYWenHei-85W", "HYWenHei 85W", "汉仪文黑-85W",
+    "汉仪文黑 85W", "GenShinGothic", "Source Han Sans SC", "Noto Sans SC",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
-  --sans: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --sans: var(--display);
   --ease: cubic-bezier(.32, .72, .28, 1);
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
+}
+
+/* 只在设备/应用内确实存在字体文件时命中；缺失时整条规则失效，不影响渲染。
+   若要把字体随包分发，需先取得汉仪字库的嵌入与再分发授权，
+   再把授权文件放到 assets/fonts/（文件名见该目录 README）。 */
+@font-face {
+  font-family: "HYWenHei";
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: local("HYWenHei-85W"), local("HYWenHei 85W"), local("汉仪文黑-85W"),
+       url("../assets/fonts/HYWenHei-85W.woff2") format("woff2"),
+       url("../assets/fonts/HYWenHei-85W.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "HYWenHei";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: local("HYWenHei-55W"), local("汉仪文黑-55W"),
+       url("../assets/fonts/HYWenHei-55W.ttf") format("truetype");
 }
 
 /* 四时段：只调光与色温，背景图仍是官方原图 */
@@ -109,7 +138,7 @@ img { display: block; max-width: 100%; }
   box-shadow: 0 4px 14px rgba(90, 60, 30, .25);
 }
 .boot-title {
-  font-family: var(--serif); font-size: 25px; font-weight: 600;
+  font-family: var(--display); font-size: 25px; font-weight: 900;
   letter-spacing: .18em; color: var(--ink); margin-bottom: 9px;
   text-indent: .18em;
 }
@@ -289,7 +318,7 @@ img { display: block; max-width: 100%; }
   padding: 10px 74px 0 70px;
 }
 .shelf-kicker {
-  margin: 0 0 6px; font-family: var(--serif);
+  margin: 0 0 6px; font-family: var(--display); font-weight: 700;
   font-size: 10px; letter-spacing: .34em;
   color: rgba(219, 177, 125, .82); text-indent: .1em;
 }
@@ -357,7 +386,7 @@ img { display: block; max-width: 100%; }
 }
 .book .spine b {
   writing-mode: vertical-rl; text-orientation: upright;
-  font-family: var(--serif); font-weight: 600; font-size: 10.5px;
+  font-family: var(--display); font-weight: 900; font-size: 10.5px;
   letter-spacing: .2em; color: #40321f;
   position: relative; z-index: 2;
   max-height: 88%; overflow: hidden;
@@ -391,8 +420,8 @@ img { display: block; max-width: 100%; }
   position: absolute; z-index: 3;
   left: 5.5%; top: 10%;
   writing-mode: vertical-rl; text-orientation: upright;
-  font-family: var(--serif); font-size: 18px; font-weight: 600;
-  letter-spacing: .1em; line-height: 1.12;
+  font-family: var(--display); font-size: 18px; font-weight: 900;
+  letter-spacing: .08em; line-height: 1.12;
   color: #f8f3e6;
   text-shadow: 0 2px 8px rgba(0, 0, 0, .55);
   max-height: 82%; overflow: hidden;
@@ -523,8 +552,8 @@ img { display: block; max-width: 100%; }
   display: flex; flex-direction: column; gap: 3px;
 }
 .reader-title b {
-  font-family: var(--serif); font-weight: 500; font-size: 14px;
-  letter-spacing: .18em; color: #f2e7d2;
+  font-family: var(--display); font-weight: 700; font-size: 14px;
+  letter-spacing: .14em; color: #f2e7d2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .reader-title i {
@@ -724,7 +753,7 @@ body.is-reading .view-reader { padding-top: var(--safe-t); }
 .sect { margin-bottom: 22px; }
 .sect + .sect { padding-top: 18px; border-top: 1px solid rgba(219, 177, 125, .16); }
 .sect-title {
-  font-family: var(--serif); font-size: 12px; letter-spacing: .24em;
+  font-family: var(--display); font-size: 12px; font-weight: 700; letter-spacing: .24em;
   color: var(--gold-3); margin-bottom: 12px;
 }
 .row {
@@ -734,6 +763,7 @@ body.is-reading .view-reader { padding-top: var(--safe-t); }
 .row-k { font-size: 13px; color: var(--ink); letter-spacing: .04em; }
 .row-v { font-size: 12px; color: var(--ink-2); opacity: .8; }
 .row-btns { display: flex; gap: 9px; margin-top: 12px; }
+.diag-btn { width: 100%; margin-top: 10px; height: 34px; font-size: 12px; }
 .hint {
   margin: 10px 0 0; font-size: 10.5px; line-height: 1.75;
   color: var(--ink-2); opacity: .72; letter-spacing: .02em;
@@ -807,7 +837,7 @@ body.is-reading .view-reader { padding-top: var(--safe-t); }
   .shelf-inner { padding-top: 0; }
   .shelf-head { padding: 0 96px 0 18px; align-items: center; }
   .shelf-kicker {
-  margin: 0 0 6px; font-family: var(--serif);
+  margin: 0 0 6px; font-family: var(--display); font-weight: 700;
   font-size: 10px; letter-spacing: .34em;
   color: rgba(219, 177, 125, .82); text-indent: .1em;
 }

@@ -25,7 +25,8 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "probe", returnType: CAPPluginReturnPromise)
     ]
 
     private var pendingCall: CAPPluginCall?
@@ -134,8 +135,12 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
     // MARK: - 读取 / 清除 Cookie
 
     @objc func read(_ call: CAPPluginCall) {
-        readCookies { cookie in
-            call.resolve(["cookie": cookie])
+        readCookiePairs { pairs, keys in
+            call.resolve([
+                "cookie": self.join(pairs),
+                "keys": keys,
+                "count": pairs.count
+            ])
         }
     }
 
@@ -153,11 +158,130 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
         domain.contains("mihoyo") || domain.contains("hoyoverse") || domain.contains("miyoushe")
     }
 
-    private func readCookies(_ completion: @escaping (String) -> Void) {
+    /// 活动接口在 act-hk4e-api.mihoyo.com 下，只认 *.mihoyo.com 这条链上的 Cookie。
+    /// .miyoushe.com 上的同名键（例如 ltuid_v2）对米哈游主域无效，混进来会顶掉正确值。
+    private func isActivityDomain(_ domain: String) -> Bool {
+        let d = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
+        return d == "mihoyo.com" || d.hasSuffix(".mihoyo.com")
+    }
+
+    /// 按「父域 → 子域、短 path → 长 path」排序后写入字典，
+    /// 让更具体的 Cookie 覆盖更宽泛的，等同于浏览器的匹配优先级。
+    private func readCookiePairs(_ completion: @escaping ([(String, String)], [String]) -> Void) {
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
-            let list = cookies.filter { self.isMihoyo($0.domain) }
-            let str = list.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-            DispatchQueue.main.async { completion(str) }
+            let pool = cookies.filter { self.isMihoyo($0.domain) }
+            let sorted = pool.sorted { a, b in
+                if a.domain.count != b.domain.count { return a.domain.count < b.domain.count }
+                return a.path.count < b.path.count
+            }
+            var merged: [String: String] = [:]
+            var order: [String] = []
+            for c in sorted where self.isActivityDomain(c.domain) {
+                if merged[c.name] == nil { order.append(c.name) }
+                merged[c.name] = c.value
+            }
+            // 主域一个都没取到时，退回全部 mihoyo/miyoushe 域，至少别让用户空手而归
+            if merged.isEmpty {
+                for c in sorted {
+                    if merged[c.name] == nil { order.append(c.name) }
+                    merged[c.name] = c.value
+                }
+            }
+            let pairs = order.map { ($0, merged[$0] ?? "") }
+            DispatchQueue.main.async { completion(pairs, order) }
+        }
+    }
+
+    private func join(_ pairs: [(String, String)]) -> String {
+        pairs.map { "\($0.0)=\($0.1)" }.joined(separator: "; ")
+    }
+
+    private func readCookies(_ completion: @escaping (String) -> Void) {
+        readCookiePairs { pairs, _ in completion(self.join(pairs)) }
+    }
+
+    // MARK: - 诊断探针
+    //
+    // 关键区别：这里让 **WebView 自己**发请求，Cookie 由 WebKit 按同源规则自动携带，
+    // 包括 JS 读不到、手动拼也拼不全的 HttpOnly 项。返回的 retcode 可以直接区分：
+    //   0    -> 登录态有效，问题在 JS 层拼接/请求头
+    //   -100 -> Cookie 或账号本身不行（未登录 / 未参与活动）
+    // 这样就不必靠猜。
+
+    private var probeWeb: WKWebView?
+    private var probeCall: CAPPluginCall?
+    private var probeDelegate: ProbeDelegate?
+
+    @objc func probe(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            guard let root = self.bridge?.viewController?.view else {
+                call.reject("no host view")
+                return
+            }
+            self.probeCall = call
+
+            let cfg = WKWebViewConfiguration()
+            cfg.websiteDataStore = .default()
+            let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: cfg)
+            wv.alpha = 0.01
+            wv.isUserInteractionEnabled = false
+
+            let dg = ProbeDelegate()
+            dg.onFinish = { [weak self] in
+                guard let self = self else { return }
+                let js = """
+                (function(){
+                  var x = new XMLHttpRequest();
+                  x.open('GET', 'https://act-hk4e-api.mihoyo.com/event/e20261204album/index?game_biz=hk4e_cn', false);
+                  x.withCredentials = true;
+                  try { x.send(null); } catch (e) { return JSON.stringify({err: String(e)}); }
+                  var t = x.responseText || '';
+                  var j = null;
+                  try { j = JSON.parse(t); } catch (e) {}
+                  return JSON.stringify({
+                    status: x.status,
+                    retcode: j ? j.retcode : null,
+                    message: j ? j.message : null,
+                    head: t.slice(0, 160)
+                  });
+                })();
+                """
+                wv.evaluateJavaScript(js) { result, error in
+                    var payload: [String: Any] = [:]
+                    if let error = error {
+                        payload = ["ok": false, "message": error.localizedDescription]
+                    } else if let str = result as? String,
+                              let data = str.data(using: .utf8),
+                              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                        payload = obj
+                        payload["ok"] = true
+                    } else {
+                        payload = ["ok": false, "message": "empty result"]
+                    }
+                    self.probeCall?.resolve(payload)
+                    self.probeCall = nil
+                    wv.removeFromSuperview()
+                    self.probeWeb = nil
+                    self.probeDelegate = nil
+                }
+            }
+            self.probeDelegate = dg
+            wv.navigationDelegate = dg
+            self.probeWeb = wv
+            root.addSubview(wv)
+
+            let target = URL(string: "https://act.mihoyo.com/ys/event/e20261204album/index.html?game_biz=hk4e_cn")!
+            wv.load(URLRequest(url: target))
+
+            // 12 秒兜底，避免网络异常时调用永久挂起
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self = self, self.probeCall != nil else { return }
+                self.probeCall?.resolve(["ok": false, "message": "probe timeout"])
+                self.probeCall = nil
+                self.probeWeb?.removeFromSuperview()
+                self.probeWeb = nil
+            }
         }
     }
 
@@ -186,5 +310,32 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
                 if wv.url != nil { wv.reload() }
             }
         }
+    }
+}
+
+
+/// 探针用的独立导航代理，避免和登录页共用 pendingCall 状态
+final class ProbeDelegate: NSObject, WKNavigationDelegate {
+    var onFinish: (() -> Void)?
+    private var fired = false
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !fired else { return }
+        fired = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.onFinish?()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard !fired else { return }
+        fired = true
+        onFinish?()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard !fired else { return }
+        fired = true
+        onFinish?()
     }
 }

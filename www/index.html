@@ -170,7 +170,12 @@
           <button class="btn main" id="btnLogin">登录账号</button>
           <button class="btn line" id="btnLogout">退出</button>
         </div>
-        <p class="hint">登录在米游社官方页面完成，凭据不经过本应用，只在本地保存会话 Cookie。</p>
+        <div class="row">
+          <span class="row-k">接口校验</span>
+          <span class="row-v" id="authDiag">未检测</span>
+        </div>
+        <button class="btn line diag-btn" id="btnDiag">诊断登录状态</button>
+        <p class="hint" id="authDiagNote">登录在米游社官方页面完成，凭据不经过本应用，只在本地保存会话 Cookie。</p>
       </div>
 
       <div class="sect">

@@ -29,6 +29,8 @@
     loggingIn: false,
     loginAutoOff: false,
     settingsOpen: false,
+    /** 最近一次登录诊断结果：{ keys, count, probe } */
+    auth: null,
   };
 
   /* ---------------- 主题 ---------------- */
@@ -167,6 +169,16 @@
   }
 
   function renderPages(animate) {
+    try {
+      renderPagesInner(animate);
+    } catch (e) {
+      // 兜底：任何字段缺失都不该让阅读器停在一张空白页上
+      console.error('[reader] renderPages failed', e);
+      toast('这一页渲染失败：' + ((e && e.message) || e), 3600);
+    }
+  }
+
+  function renderPagesInner(animate) {
     const b = state.book;
     if (!b) return;
     const spread = isSpread();
@@ -237,6 +249,15 @@
   }
 
   function openBook(b, startPage) {
+    if (!b) return;
+    // 接口偶尔会给出 pageCount 与 pages 不一致的卷（例如首页接口只返回骨架），
+    // 这里统一按真实页数校正，否则 clamp 会算出 NaN、阅读器白屏。
+    if (!Array.isArray(b.pages)) b.pages = [];
+    if (!b.pageCount) b.pageCount = b.pages.length;
+    if (!b.pageCount) {
+      toast(`《${b.title || '本书'}》暂无可用页面，请先点右上角同步`, 3200);
+      return;
+    }
     state.book = b;
     state.page = clamp(Number(startPage) || 0, 0, Math.max(0, (b.pageCount || 1) - 1));
     document.body.classList.add('is-reading');
@@ -590,8 +611,16 @@
   function handleSyncError(e, silent) {
     const msg = (e && (e.message || e.reason)) || String(e);
     if (msg.indexOf('NO_LOGIN') >= 0 || /登录/.test(msg)) {
-      if (!silent) toast('需要先登录米游社账号', 2600);
-      openSheet();
+      // 已经有凭证却仍被判未登录 —— 这时候再说「需要先登录」会与面板上的「已登录」自相矛盾，
+      // 直接说明真实情况并跑一次探针，把结论落在具体环节上。
+      if (state.loggedIn) {
+        if (!silent) toast('已取得登录凭证，但接口仍判定未登录，正在诊断…', 3000);
+        openSheet();
+        runProbe(true);
+      } else {
+        if (!silent) toast('需要先登录米游社账号', 2600);
+        openSheet();
+      }
     } else if (msg.indexOf('NO_ACCESS') >= 0) {
       toast('账号已登录，但尚未参与该活动。请到官方页面点「参与」后再同步', 4600);
     } else if (msg.indexOf('OFFLINE') >= 0) {
@@ -600,6 +629,41 @@
       toast('同步失败：' + msg, 3600);
     }
     if (!state.books.length) fallbackDemo();
+  }
+
+  /* ---------------- 登录诊断 ---------------- */
+  const AUTH_KEYS = ['ltuid_v2', 'ltoken_v2', 'ltmid_v2', 'account_id', 'cookie_token_v2'];
+
+  async function runProbe(quiet) {
+    const val = $('authDiag');
+    const note = $('authDiagNote');
+    if (val) val.textContent = '检测中…';
+
+    const info = await B.auth.inspect();
+    const missing = AUTH_KEYS.filter((k) => info.keys.indexOf(k) < 0);
+    const structural = info.keys.length
+      ? `Cookie ${info.count} 项，${missing.length ? '缺 ' + missing.join('/') : '关键项齐全'}`
+      : '本地没有 Cookie';
+
+    const p = await B.auth.probe();
+    state.auth = { keys: info.keys, count: info.count, probe: p };
+
+    let verdict;
+    if (!p.supported) verdict = '原生层不支持探针';
+    else if (p.ok === false) verdict = '探针未跑通';
+    else if (Number(p.retcode) === 0) verdict = '接口可读';
+    else if (Number(p.retcode) === -100) verdict = '接口判定未登录';
+    else verdict = `retcode ${p.retcode}`;
+
+    if (val) val.textContent = verdict;
+    if (note) {
+      const dot = info.keys.length ? '·' : '·';
+      note.textContent = `${dot} ${structural}${p.ok === false ? '；' + (p.message || '') : ''}`;
+    }
+    if (!quiet) {
+      toast(`诊断：${verdict}（${structural}）`, 4200);
+    }
+    return state.auth;
   }
 
   /* ---------------- 登录 ---------------- */
@@ -766,6 +830,7 @@
       B.openExternal('https://music.apple.com/cn/album/genshin-impact-main-theme/1519189626?i=1519189629'));
     on($('btnLogin'), 'click', doLogin);
     on($('btnLogout'), 'click', doLogout);
+    on($('btnDiag'), 'click', () => runProbe(false));
     on($('btnClearCache'), 'click', async () => {
       await Library.clear();
       state.books = [];

@@ -233,6 +233,42 @@
         return '';
       }
     },
+    /**
+     * 读 Cookie 的元信息（键名列表，不含值），用于诊断。
+     * 只关心「有没有 ltoken_v2 / ltuid_v2」这类结构性信息，不涉及凭据本身。
+     */
+    async inspect() {
+      const p = plug('AlbumAuth');
+      if (!p || typeof p.read !== 'function') return { cookie: '', keys: [], count: 0 };
+      try {
+        const r = await p.read();
+        return {
+          cookie: (r && r.cookie) || '',
+          keys: (r && r.keys) || [],
+          count: (r && r.count) || 0,
+        };
+      } catch (e) {
+        return { cookie: '', keys: [], count: 0 };
+      }
+    },
+    /**
+     * 让 WebView 自己发一次活动接口请求（Cookie 由 WebKit 按同源规则携带，含 HttpOnly）。
+     * 返回值里的 retcode 可以直接区分：
+     *   0    -> 登录态有效，问题在请求头或 Cookie 拼接
+     *   -100 -> Cookie / 账号本身不行
+     */
+    async probe() {
+      const p = plug('AlbumAuth');
+      if (!p || typeof p.probe !== 'function') {
+        return { ok: false, supported: false, message: '当前原生层不支持诊断探针' };
+      }
+      try {
+        const r = await p.probe();
+        return Object.assign({ supported: true }, r || {});
+      } catch (e) {
+        return { ok: false, supported: true, message: (e && e.message) || 'probe failed' };
+      }
+    },
   };
 
   /* ---------------- 其他 ---------------- */

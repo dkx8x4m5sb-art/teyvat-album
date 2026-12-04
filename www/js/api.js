@@ -21,9 +21,15 @@
   const CHAPTER_SLUG = { 1: 'traveler', 2: 'paimon' };
   const CHAPTER_NAME = { traveler: '旅行者', paimon: '派蒙' };
 
+  /**
+   * 活动页自身用 axios（baseURL 指向 act-hk4e-api.mihoyo.com，withCredentials: true），
+   * 请求拦截器只做 authkey 注入，**不设任何自定义头**。
+   * 因此这里也必须是纯浏览器请求头：一旦带上 x-rpc-client_type: 5 / x-rpc-app_version，
+   * 服务端会判定来源是米游社客户端并校验 DS 签名，签名缺失即返回 -100「请先登录」。
+   */
   const UA =
-    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) ' +
-    'Chrome/126.0.0.0 Mobile Safari/537.36';
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 ' +
+    '(KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1';
 
   function pick(o, keys) {
     for (let i = 0; i < keys.length; i++) {
@@ -94,7 +100,15 @@
         if (!Number.isNaN(t)) opensAt = t;
       }
     }
-    const available = pages.length > 0 && (!opensAt || opensAt <= Date.now());
+    /**
+     * 与活动页的判定保持一致（chapter_ 相关代码里的 g / y 两个变量）：
+     *   g = 页数 > 0 且**每一页都有值**
+     *   y = open_time 时间戳
+     * 只有当 g 成立、且 open_time 已到达时，这一卷才可读。
+     * 之前只看「页数 > 0」，会出现「书能点开、里面全是空页」的情况。
+     */
+    const everyPageFilled = pages.length > 0 && pages.every((p) => !!p.url);
+    const available = everyPageFilled && (!opensAt || opensAt <= Date.now());
 
     return {
       id,
@@ -127,13 +141,10 @@
       const url = `${API_BASE}${pathname}?${qs}`;
       const headers = {
         accept: 'application/json, text/plain, */*',
-        'accept-language': 'zh-CN,zh;q=0.9',
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
         origin: 'https://act.mihoyo.com',
-        referer: 'https://act.mihoyo.com/',
+        referer: 'https://act.mihoyo.com/ys/event/e20261204album/index.html',
         'user-agent': UA,
-        'x-rpc-app_version': '2.34.1',
-        'x-rpc-client_type': '5',
-        'x-rpc-lang': 'zh-cn',
       };
       if (this.savedCookie) headers.cookie = this.savedCookie;
 
