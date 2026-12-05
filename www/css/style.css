@@ -377,8 +377,12 @@ p { margin: 0; }
 .view-shelf { overflow: hidden; }
 .shelf-bg {
   position: absolute; inset: 0;
-  background: url("../assets/shelf-wall.jpg") center 22% / auto 136% no-repeat, var(--wine-1);
-  filter: brightness(.62) saturate(.95);
+  background:
+    linear-gradient(rgba(12, 6, 8, .42), rgba(12, 6, 8, .52)),
+    url("../assets/shelf-wall.jpg") center 22% / auto 136% no-repeat,
+    var(--wine-1);
+  /* 原来这里挂了 filter: brightness()，等于给整张背景常驻一层离屏缓冲，
+     iOS 上要多占一份全屏纹理、首帧还要多一次合成。压暗改用叠一层半透明黑。 */
   transform: scale(1.02);
 }
 .shelf-scrim {
@@ -394,6 +398,7 @@ p { margin: 0; }
   /* 右侧留出 76px 给竖排圆钮，避免装饰压住书卡（规范 2.2） */
   padding: 0 76px 0 var(--s3);
   overflow-y: auto; -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 .shelf-head {
   flex: 0 0 auto;
@@ -427,16 +432,25 @@ p { margin: 0; }
    封面就是活动页下发的那张竖版书封（蓝底 + 邮戳 + 书名），
    所以卡上不再叠纸面、不再叠画框、不再重复写一遍书名。 */
 .book {
+  /* 卡宽不靠内容撑、也不靠 aspect-ratio 推：
+     iOS WebView 里 flex item 的 aspect-ratio + height:100% 会算不出宽度，
+     卡被拉成整行宽、封面只占左边一条，右边就空出一块黑。
+     这里直接按封面比例算出固定宽高，任何引擎下都一样。 */
+  --book-h: 256px;
+  --spine-w: 40px;
   position: relative;
   flex: 0 0 auto;
   display: flex;
-  height: 256px;
+  width: calc(var(--spine-w) + var(--book-h) * 1200 / 1698);
+  height: var(--book-h);
   border-radius: 3px 6px 6px 3px;
   background: #17100f;
   box-shadow: 0 14px 32px rgba(0, 0, 0, .52), 0 0 0 1px rgba(0, 0, 0, .34);
   animation: bookIn .5s var(--ease) both;
   transition: transform var(--t-press) var(--ease);
   overflow: hidden;
+  /* 只隔离布局，不做 paint containment——否则外阴影会被裁掉 */
+  contain: layout style;
 }
 .book:active { transform: scale(.986); }
 @keyframes bookIn { from { opacity: 0; transform: translateY(16px); } }
@@ -444,7 +458,7 @@ p { margin: 0; }
 /* 书脊 */
 .spine {
   position: relative; z-index: 3;
-  width: 40px; flex: 0 0 40px;
+  width: var(--spine-w); flex: 0 0 var(--spine-w);
   display: flex; align-items: center; justify-content: center;
   background: linear-gradient(90deg, #c8b48f, #f2e8d2 34%, #ddcaa6 74%, #ab946f);
   box-shadow: 2px 0 8px rgba(0, 0, 0, .34);
@@ -462,12 +476,12 @@ p { margin: 0; }
   max-height: 214px; overflow: hidden;
 }
 
-/* 封面：宽度由封面比例推出，高度铺满卡高 */
+/* 封面：宽高都由 --book-h 算出，和图片固有比例 1200:1698 完全一致 */
 .face {
   position: relative;
   flex: 0 0 auto;
+  width: calc(var(--book-h) * 1200 / 1698);
   height: 100%;
-  aspect-ratio: 1200 / 1698;
   background: linear-gradient(180deg, #2c1a1c, #130b0d);
   overflow: hidden;
 }
@@ -685,7 +699,9 @@ body.is-reading .topbar { display: none; }
   max-width: none; max-height: none;
   object-fit: contain;
   transform-origin: center center;
+  /* 只过渡回弹时的收束；手势期间 JS 会临时置为 none，否则每帧都会重启动画 */
   transition: transform .2s var(--ease);
+  backface-visibility: hidden;
   -webkit-user-drag: none;
   opacity: 0;
 }
@@ -902,12 +918,11 @@ body.is-reading .topbar { display: none; }
    ========================================================================== */
 @media (max-width: 360px) {
   :root { --fs-display: 30px; --fs-h2: 20px; }
-  .book { height: 190px; }
-  .spine { width: 36px; flex-basis: 36px; }
+  .book { --book-h: 190px; --spine-w: 36px; }
 }
 
 @media (orientation: landscape) {
-  .book { height: 176px; }
+  .book { --book-h: 176px; }
   .shelf-list { gap: var(--s3); }
 }
 

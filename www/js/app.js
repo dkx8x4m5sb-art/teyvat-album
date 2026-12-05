@@ -82,22 +82,30 @@
   };
 
   function coverFor(b) {
+    const local = LOCAL_COVER[b && b.slug] || '';
     const pages = (b && b.pages) || [];
     const pageUrls = new Set(pages.map((p) => p.url).filter(Boolean));
-    const list = [b && b.homeCover, b && b.cover];
-    for (const c of list) {
-      const s = absSrc(c);
-      // 封面地址恰好等于正文某一页 => 官方没给封面，别把它当封面用
-      if (s && !pageUrls.has(s)) return s;
-    }
-    const local = LOCAL_COVER[b && b.slug];
-    return local || '';
+
+    /**
+     * 这两卷的官方整本封面已随包内置，直接用它——它是活动页书架上那张图的同一份。
+     * 接口只在「最新一卷」下发 chapter_home_cover_{id}（活动页源码里 r 只赋给 open_time 最大的那卷），
+     * 老卷这个键为空，chapter_{id}_cover_1 拿到的是书封上的**邮戳插画**（横构图小图），
+     * 铺进竖版封面位就只剩中间一块画框、右侧留黑。既然内置图就是官方封面，就以内置为准。
+     * 没有内置封面的新卷，才回落到接口字段。
+     */
+    if (local) return local;
+
+    const home = absSrc(b && b.homeCover);
+    if (home && !pageUrls.has(home) && home !== absSrc(b && b.cover)) return home;
+
+    const c = absSrc(b && b.cover);
+    return (c && !pageUrls.has(c)) ? c : '';
   }
 
   function bookCard(b, i) {
     const el = document.createElement('article');
     el.className = 'book';
-    el.style.animationDelay = (i * 80) + 'ms';
+    el.style.animationDelay = Math.min(i, 5) * 55 + 'ms';
     const title = b.title || '未命名';
     const cover = coverFor(b);
     const fallback = LOCAL_COVER[b && b.slug] || '';
@@ -386,11 +394,22 @@
       const k = Math.min(1, r.width / w, r.height / h);
       img.style.width = Math.round(w * k) + 'px';
       img.style.height = Math.round(h * k) + 'px';
+      // 记下显示尺寸，手势里算边界直接用，不再每帧读 clientWidth（那会强制同步布局）
+      this.baseW = Math.round(w * k);
+      this.baseH = Math.round(h * k);
+      this._rect = null;
       this.renderScale = k;            // 相对原图的显示比例
       this.maxScale = Math.max(1.2, 1 / k);  // 放大到原图 1:1 为上限
       this.natural = { w: nw, h: nh };
+      this._pct = -1;
       const hint = $('lbHint');
       if (hint) hint.textContent = `原图 ${nw} × ${nh} · 双指缩放 · 双击放大`;
+    },
+
+    /** 舞台尺寸缓存：电容层不会在手势中途改变，只在开局取一次 */
+    stageRect() {
+      if (!this._rect) this._rect = $('lbStage').getBoundingClientRect();
+      return this._rect;
     },
 
     render() {
@@ -420,17 +439,50 @@
       this.apply();
     },
 
+    /**
+     * 每帧只做一件事：写 transform。
+     * 之前这里顺手改了 zoomtag 的 textContent 和 hint 的 opacity，
+     * 等于每帧触发一次文字重排 —— 捏合时掉帧、跟手感差就是它造成的。
+     */
     apply() {
-      $('lbImg').style.transform = `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})`;
-      $('lbHint').style.opacity = this.scale > 1 ? '0' : '';
+      const img = $('lbImg');
+      if (!img) return;
+      // translate3d 强制走合成层，避免每帧重新光栅化整块图片
+      img.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
+      this.syncTag();
+    },
+
+    /** 百分比标签按 100ms 节流，且只在数字变化时改 DOM */
+    syncTag(force) {
       const tag = $('lbZoomTag');
-      if (tag) {
-        // 显示「相对原图」的比例，100% 即为 1:1 原始像素
-        const real = this.scale * (this.renderScale || 1);
-        tag.textContent = Math.round(real * 100) + '%';
-        tag.classList.toggle('is-on', this.scale > 1.02);
-        tag.classList.toggle('is-max', real >= 0.999);
+      if (!tag) return;
+      const hint = $('lbHint');
+      const on = this.scale > 1.02;
+      if (hint && this._hintOn !== on) {
+        this._hintOn = on;
+        hint.style.opacity = on ? '0' : '';
       }
+      const now = performance.now();
+      if (!force && on && now - (this._tagAt || 0) < 100) return;
+      this._tagAt = now;
+      const real = this.scale * (this.renderScale || 1);
+      const pct = Math.round(real * 100);
+      if (this._pct !== pct) {
+        this._pct = pct;
+        tag.textContent = pct + '%';
+      }
+      tag.classList.toggle('is-on', on);
+      tag.classList.toggle('is-max', real >= 0.999);
+    },
+
+    /** touchmove 一帧可能来好几个事件，合并成一次写 */
+    schedule() {
+      if (this._pending) return;
+      this._pending = true;
+      requestAnimationFrame(() => {
+        this._pending = false;
+        this.apply();
+      });
     },
 
     zoom(factor, cx, cy) {
@@ -439,7 +491,7 @@
       this.scale = clamp(this.scale * factor, 1, max);
       if (this.scale === 1) { this.tx = 0; this.ty = 0; }
       else if (cx != null) {
-        const r = $('lbStage').getBoundingClientRect();
+        const r = this.stageRect();
         const ox = cx - r.left - r.width / 2;
         const oy = cy - r.top - r.height / 2;
         const k = this.scale / prev;
@@ -447,6 +499,7 @@
         this.ty = oy - (oy - this.ty) * k;
       }
       this.apply();
+      this.syncTag(true);
     },
 
     prev() { if (this.i > 0) { this.i--; this.render(); } },
@@ -472,14 +525,14 @@
       let holdTimer = null;
 
       const rel = (t) => {
-        const r = stage.getBoundingClientRect();
+        const r = this.stageRect();
         return { x: t.clientX - r.left - r.width / 2, y: t.clientY - r.top - r.height / 2 };
       };
 
       const limit = () => {
-        const r = stage.getBoundingClientRect();
-        const iw = img.clientWidth * this.scale;
-        const ih = img.clientHeight * this.scale;
+        const r = this.stageRect();
+        const iw = (this.baseW || img.clientWidth) * this.scale;
+        const ih = (this.baseH || img.clientHeight) * this.scale;
         return {
           x: Math.max(0, (iw - r.width) / 2),
           y: Math.max(0, (ih - r.height) / 2),
@@ -496,6 +549,9 @@
       const clearHold = () => { clearTimeout(holdTimer); holdTimer = null; };
 
       stage.addEventListener('touchstart', (e) => {
+        // 每次落指重新量一次舞台（旋转、键盘收起都会改变尺寸），手势过程中不再读
+        this._rect = null;
+        img.style.transition = 'none';
         if (e.touches.length === 2) {
           clearHold();
           const [a, b] = e.touches;
@@ -506,7 +562,6 @@
           this._mid = { x: (ra.x + rb.x) / 2, y: (ra.y + rb.y) / 2 };
           this._baseTx = baseTx; this._baseTy = baseTy;
           mode = 2; moved = true;
-          $('lbImg').style.transition = 'none';
           if (e.cancelable) e.preventDefault();
           return;
         }
@@ -537,7 +592,7 @@
           this.tx = mid.x - (this._mid.x - this._baseTx) * k;
           this.ty = mid.y - (this._mid.y - this._baseTy) * k;
           if (this.scale <= 1.001) { this.scale = 1; this.tx = 0; this.ty = 0; }
-          this.apply();
+          this.schedule();
           if (e.cancelable) e.preventDefault();
           return;
         }
@@ -548,7 +603,7 @@
           if (this.scale > 1) {
             this.tx = baseTx + dx;
             this.ty = baseTy + dy;
-            this.apply();
+            this.schedule();
           } else if (moved && (Math.abs(dx) > 46 || Math.abs(dy) > 46)) {
             // 未放大时左右滑动切图
             if (Math.abs(dx) > Math.abs(dy) * 1.2) {
@@ -562,6 +617,8 @@
 
       const up = (e) => {
         clearHold();
+        // 抬手恢复 CSS 过渡，越界回弹才有连贯的收束动画
+        img.style.transition = '';
         if (mode === 2) {
           if (e.touches.length < 2) {
             mode = this.scale > 1 ? 1 : 0;
@@ -761,9 +818,23 @@
    */
   const rz = {
     scale: 1, tx: 0, ty: 0, max: 4,
+    _rect: null,
     apply() {
       const el = $('pages');
       if (el) el.style.transform = `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})`;
+    },
+    /** 手势中量一次就够，别每帧 getBoundingClientRect（会强制同步布局） */
+    rect() {
+      if (!this._rect) this._rect = $('readerBody').getBoundingClientRect();
+      return this._rect;
+    },
+    schedule() {
+      if (this._pending) return;
+      this._pending = true;
+      requestAnimationFrame(() => {
+        this._pending = false;
+        this.apply();
+      });
     },
     /**
      * 把放大上限定在原图 1:1：
@@ -812,12 +883,12 @@
     let moved = false, lastTap = 0, holdTimer = null, tapTimer = null;
 
     const rel = (t) => {
-      const r = body.getBoundingClientRect();
+      const r = rz.rect();
       return { x: t.clientX - r.left - r.width / 2, y: t.clientY - r.top - r.height / 2 };
     };
 
     const settle = () => {
-      const r = body.getBoundingClientRect();
+      const r = rz.rect();
       const mx = Math.max(0, (r.width * (rz.scale - 1)) / 2);
       const my = Math.max(0, (r.height * (rz.scale - 1)) / 2);
       rz.tx = clamp(rz.tx, -mx, mx);
@@ -837,6 +908,7 @@
     };
 
     body.addEventListener('touchstart', (e) => {
+      rz._rect = null;
       if (e.touches.length === 2) {
         clearHold();
         clearTimeout(tapTimer);
@@ -879,7 +951,7 @@
         rz.tx = mid.x - (anchor.x - baseAx) * k;
         rz.ty = mid.y - (anchor.y - baseAy) * k;
         if (next <= 1.001) { rz.scale = 1; rz.tx = 0; rz.ty = 0; }
-        rz.apply();
+        rz.schedule();
         if (e.cancelable) e.preventDefault();
         return;
       }
@@ -890,7 +962,7 @@
         if (rz.scale > 1) {
           rz.tx = baseTx + dx;
           rz.ty = baseTy + dy;
-          rz.apply();
+          rz.schedule();
           if (e.cancelable) e.preventDefault();
         }
       }
@@ -919,9 +991,12 @@
       if (mode !== 1) return;
 
       const t = e.changedTouches[0];
-      const rect = body.getBoundingClientRect();
-      const px = t.clientX - rect.left - rect.width / 2;
-      const py = t.clientY - rect.top - rect.height / 2;
+      // 把坐标先落成数字：WKWebView 里 Touch 对象出了回调就可能读不到 clientX，
+      // 后面的 setTimeout 里再用 t.clientX 会得到 0，点击判定直接失效。
+      const cx = t.clientX, cy = t.clientY;
+      const rect = rz.rect();
+      const px = cx - rect.left - rect.width / 2;
+      const py = cy - rect.top - rect.height / 2;
       const dx = px - sx;
       const dy = py - sy;
       mode = 0;
@@ -952,12 +1027,15 @@
       lastTap = now;
       clearTimeout(tapTimer);
       tapTimer = setTimeout(() => {
-        const rect = body.getBoundingClientRect();
-        const x = t.clientX - rect.left;
-        if (x > rect.width * 0.24 && x < rect.width * 0.76) {
-          const img = (t.clientX < rect.left + rect.width / 2)
-            ? $('pageL').querySelector('img')
-            : $('pageR').querySelector('img');
+        const r2 = rz.rect();
+        const x = cx - r2.left;
+        if (x > r2.width * 0.24 && x < r2.width * 0.76) {
+          // 单页模式下 pageR 里没有 img，点右半边要能回落到左页，否则中间区域点了没反应
+          const li = $('pageL').querySelector('img');
+          const ri = $('pageR').querySelector('img');
+          // pageR 里可能只是空白占位（没有 data-index），必须按「有没有真实页」来选
+          const okR = !!(ri && ri.dataset.index != null);
+          const img = (cx >= r2.left + r2.width / 2 && okR) ? ri : li;
           const idx = Number(img && img.dataset.index);
           if (!Number.isNaN(idx) && state.book && state.book.pages[idx]) {
             lb.show(state.book.pages, idx);

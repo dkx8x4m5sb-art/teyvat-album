@@ -196,10 +196,13 @@
       if (k.indexOf('home') >= 0) { if (!homeRaw) homeRaw = v; }
       else if (!pageCoverRaw) pageCoverRaw = v;
     }
-    const coverRaw = homeRaw || pageCoverRaw;
-    const coverAbs = absUrl(coverRaw);
+    const homeAbs = absUrl(homeRaw);
+    const pageCoverAbs = absUrl(pageCoverRaw);
     // 封面 URL 与正文某页相同 => 官方没给真封面，交给本地兜底
-    const coverIsPage = !!coverAbs && pages.some((p) => p.url === coverAbs);
+    const coverIsPage = [homeAbs, pageCoverAbs].some((u) => u && pages.some((p) => p.url === u));
+    // home_cover 只认 home 键本身。不能回落到 cover_1：
+    // cover_1 是书封上的邮戳插画（横构图），当封面用会只剩中间一块画框。
+    const homeIsReal = !!homeAbs && homeAbs !== pageCoverAbs;
 
     return {
       id,
@@ -207,8 +210,8 @@
       title: map.get(`chapter_${id}_title`) || CHAPTER_NAME[slug] || `第 ${id} 卷`,
       subtitle: available ? '设定集' : '尚未开放',
       volume: id === 1 ? '壹' : id === 2 ? '贰' : String(id),
-      cover: coverIsPage ? '' : absUrl(pageCoverRaw),
-      homeCover: coverIsPage ? '' : coverAbs,
+      cover: coverIsPage ? '' : pageCoverAbs,
+      homeCover: (coverIsPage || !homeIsReal) ? '' : homeAbs,
       coverIsPage,
       icon: absUrl(map.get(`chapter_${id}_icon`) || ''),
       bgm: absUrl(map.get(`chapter_bgm_${id}`) || ''),
