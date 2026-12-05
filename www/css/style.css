@@ -417,18 +417,23 @@ p { margin: 0; }
 .shelf-list {
   flex: 1 1 auto;
   display: flex; flex-direction: column; gap: var(--s4);
+  /* 书卡宽度由封面比例决定，居中摆放，两侧留白对称 */
+  align-items: center;
   padding: var(--s2) 0 var(--s5);
 }
 
-/* ---- 书卡：横向书本，米白书脊 + 右侧白卡纸画框 ---- */
+/* ---- 书卡 ----
+   一本书 = 书脊 + 官方封面整图。
+   封面就是活动页下发的那张竖版书封（蓝底 + 邮戳 + 书名），
+   所以卡上不再叠纸面、不再叠画框、不再重复写一遍书名。 */
 .book {
   position: relative;
   flex: 0 0 auto;
   display: flex;
-  height: 198px;
+  height: 256px;
   border-radius: 3px 6px 6px 3px;
-  background: var(--wine-3);
-  box-shadow: var(--shadow-2), 0 0 0 1px rgba(0, 0, 0, .32);
+  background: #17100f;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, .52), 0 0 0 1px rgba(0, 0, 0, .34);
   animation: bookIn .5s var(--ease) both;
   transition: transform var(--t-press) var(--ease);
   overflow: hidden;
@@ -436,133 +441,61 @@ p { margin: 0; }
 .book:active { transform: scale(.986); }
 @keyframes bookIn { from { opacity: 0; transform: translateY(16px); } }
 
-.book::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
-  background: repeating-linear-gradient(180deg, #e8dcc2 0 1px, #c8b792 1px 2px);
-  opacity: .5;
-}
-
 /* 书脊 */
 .spine {
   position: relative; z-index: 3;
   width: 40px; flex: 0 0 40px;
   display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(90deg, #d9c9a8, #f2e8d2 30%, #e2d3b4 72%, #bda986);
-  box-shadow: 2px 0 6px rgba(0, 0, 0, .3);
+  background: linear-gradient(90deg, #c8b48f, #f2e8d2 34%, #ddcaa6 74%, #ab946f);
+  box-shadow: 2px 0 8px rgba(0, 0, 0, .34);
 }
 .spine::before, .spine::after {
   content: ""; position: absolute; left: 0; right: 0; height: 1px;
-  background: rgba(120, 95, 60, .38);
+  background: rgba(120, 95, 60, .34);
 }
-.spine::before { top: 14px; }
-.spine::after { bottom: 14px; }
+.spine::before { top: 16px; }
+.spine::after { bottom: 16px; }
 .spine b {
   writing-mode: vertical-rl;
-  font-size: 15px; font-weight: 600; letter-spacing: .16em;
+  font-size: 15px; font-weight: 600; letter-spacing: .18em;
   color: #3b2a1a;
-  max-height: 162px; overflow: hidden;
+  max-height: 214px; overflow: hidden;
 }
 
-/* 封面 */
+/* 封面：宽度由封面比例推出，高度铺满卡高 */
 .face {
-  position: relative; flex: 1; min-width: 0;
-  padding: var(--s3) var(--s3) var(--s3) var(--s2);
-  /* 官方书卡是左右分栏：书名在左、画框在右并撑满卡高。
-     画框用绝对定位而不是栅格：auto 轨道会被图片的固有宽度撑开，
-     实测会把文字列压到 0，书名变成一个字一行。 */
-  /* 官方书卡是米白布面 + 深棕书名，不是深色卡。
-     布纹图只留 20% 透出纹理，主色仍是纸白，和书脊连成一本。 */
-  background:
-    linear-gradient(180deg, rgba(252, 247, 236, .9), rgba(236, 226, 206, .94)),
-    url("../assets/book-cover-cloth.png") center / cover no-repeat,
-    var(--paper-2);
-}
-.face::before {
-  content: ""; position: absolute; inset: 6px;
-  border: 1px solid rgba(120, 95, 60, .28);
-  border-radius: 2px;
-  pointer-events: none;
-}
-.face-head { position: relative; z-index: 2; max-width: calc(100% - 132px); }
-.face-title {
-  font-size: var(--fs-h2); font-weight: 600; letter-spacing: .12em;
-  color: #3a2a1c;
-}
-.face-en {
-  margin-top: 1px;
-  font-family: var(--num);
-  font-size: 9.5px; letter-spacing: .22em;
-  color: #8a6a3a; opacity: .78;
-}
-.face-sub {
-  position: relative; z-index: 2;
-  margin-top: var(--s1);
-  max-width: calc(100% - 132px);
-  font-size: 12px; line-height: 1.5;
-  letter-spacing: .04em;
-  color: rgba(74, 59, 44, .72);
+  position: relative;
+  flex: 0 0 auto;
+  height: 100%;
+  aspect-ratio: 1200 / 1698;
+  background: linear-gradient(180deg, #2c1a1c, #130b0d);
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
-
-/* 画框 */
-.pic {
-  /* 右侧竖排，上下贴边，高度 = 卡片内容高，宽度由 3:4 推出 */
-  position: absolute;
-  right: var(--s3); top: var(--s3); bottom: var(--s3);
-  width: auto; height: auto;
-  aspect-ratio: 3 / 4;
-  padding: 6px;
-  background: linear-gradient(160deg, #fbf7ee, #e8dfcc);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, .44);
-  border-radius: 1px;
+.face img.cover {
+  display: block; width: 100%; height: 100%;
+  object-fit: cover;
 }
-.pic::after {
-  content: ""; position: absolute; inset: 3px;
-  border: 1px solid rgba(120, 95, 60, .3);
-  pointer-events: none;
-}
-.pic img.shot { width: 100%; height: 100%; object-fit: cover; background: #1a1113; }
-/* 加载失败时不要留 WebKit 的破图图标，退回纹章占位 */
-.pic img.shot.is-broken { display: none; }
-.pic img.shot.is-broken + .frame { position: absolute; }
-.pic:has(img.shot.is-broken)::before {
-  content: "";
-  position: absolute; inset: 6px;
-  background:
-    url("../assets/crest.png") center / 46% no-repeat,
-    radial-gradient(circle at 50% 44%, #2c1a1c, #170d0f);
-  opacity: .8;
-}
-.pic .frame { position: absolute; inset: 6px; width: calc(100% - 12px); height: calc(100% - 12px); object-fit: fill; opacity: .9; pointer-events: none; }
-.pic-ph {
+/* 加载失败不要留 WebKit 的破图图标，退回纹章 */
+.face img.cover.is-broken { display: none; }
+.cover-ph {
   display: block; width: 100%; height: 100%;
   background:
-    url("../assets/crest.png") center / 46% no-repeat,
-    radial-gradient(circle at 50% 44%, #2c1a1c, #170d0f);
-  opacity: .8;
+    url("../assets/crest.png") center / 42% no-repeat,
+    radial-gradient(circle at 50% 46%, #33201f, #150c0e);
+  opacity: .78;
 }
 
-/* 四角铜件 */
-.cnr {
-  position: absolute; width: 15px; height: 15px;
-  border: 1px solid rgba(138, 106, 58, .42);
-  z-index: 4; pointer-events: none;
-}
-.cnr.a { top: 5px; left: 5px; border-right: 0; border-bottom: 0; }
-.cnr.b { top: 5px; right: 5px; border-left: 0; border-bottom: 0; }
-.cnr.c { bottom: 5px; left: 5px; border-right: 0; border-top: 0; }
-.cnr.d { bottom: 5px; right: 5px; border-left: 0; border-top: 0; }
-
-/* 未开放 */
-.book.locked { opacity: .74; }
-.book.locked .face { background: url("../assets/book-cover-locked.png") center / cover no-repeat, var(--wine-3); }
+/* 未开放：直接铺官方那张 locked 封面，只在底部叠一行开放时间 */
+.book.locked { opacity: .9; }
+.book.locked .face { background: #2a1a1c; }
+.book.locked .face img.cover { opacity: .92; }
+.book.locked .spine { opacity: .8; }
 .lock-note {
-  position: absolute; left: var(--s2); right: var(--s3); bottom: var(--s3);
-
-  font-size: var(--fs-cap); color: var(--gold-1); opacity: .72; letter-spacing: .06em;
+  position: absolute; left: 8px; right: 8px; bottom: 14px;
+  text-align: center;
+  font-size: 9.5px; line-height: 1.55; letter-spacing: .02em;
+  color: #dcc8a4; opacity: .88;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .8);
 }
 
 /* 空态 */

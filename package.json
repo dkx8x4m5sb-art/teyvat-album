@@ -1,6 +1,6 @@
 {
   "name": "teyvat-album",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "果壳里的提瓦特 · 原神设定集阅读器（非官方粉丝应用）",
   "scripts": {

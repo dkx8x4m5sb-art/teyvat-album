@@ -69,17 +69,26 @@
     return u;
   }
 
-  function coverFor(b, i) {
-    // 官方书架封面（chapter_home_cover_{id}）＞ 内页封面 ＞ 第一页
-    const candidates = [b.homeCover, b.cover, b.coverLocal];
-    for (const c of candidates) {
+  /**
+   * 随包内置的官方封面。
+   * 官方接口只给「最新一卷」下发 home_cover，老卷两个封面键可能都空；
+   * 这时不能用第一页顶替（第一页是角色立绘，不是封面），
+   * 直接退回随包内置的官方封面图，离线也有封面。
+   * 接口一旦给了封面，仍然以接口为准。
+   */
+  const LOCAL_COVER = {
+    traveler: 'assets/covers/traveler.jpg',
+    paimon: 'assets/covers/paimon.jpg',
+  };
+
+  function coverFor(b) {
+    const list = [b && b.homeCover, b && b.cover];
+    for (const c of list) {
       const s = absSrc(c);
-      if (s && s.indexOf('reader-mobile-frame') < 0) return s;
+      if (s) return s;
     }
-    const p = b.pages && b.pages[0];
-    const src = absSrc(p && (p.src || p.url));
-    if (src && src.indexOf('reader-mobile-frame') < 0) return src;
-    return '';
+    const local = LOCAL_COVER[b && b.slug];
+    return local || '';
   }
 
   function bookCard(b, i) {
@@ -87,32 +96,28 @@
     el.className = 'book';
     el.style.animationDelay = (i * 80) + 'ms';
     const title = b.title || '未命名';
-    /**
-     * 副标题去重：接口把 subtitle 直接写成了「设定集」，
-     * 之前的逻辑拿它当英文行渲染，于是同一张卡上「设定集」出现两次。
-     * 只有真的是拉丁字母时才当英文行用。
-     */
-    const rawEn = String(b.en || '');
-    const en = /[a-z]/i.test(rawEn) ? rawEn.toUpperCase().slice(0, 26) : '';
-    const sub = b.subtitle && b.subtitle !== title && !/^[A-Z\s·]+$/.test(b.subtitle) ? b.subtitle : '';
-    const cover = coverFor(b, i);
+    const cover = coverFor(b);
+    const fallback = LOCAL_COVER[b && b.slug] || '';
+    // 封面就是官方那张整本封面，不叠画框、不叠纸面——
+    // 书脊只负责给书架上一本书的"厚度"，其余交给封面本身。
     el.innerHTML = `
       <div class="spine"><b>${title}</b></div>
       <div class="face">
-        <div class="face-head">
-          <div class="face-title">${title}</div>
-          ${en ? `<div class="face-en">${en}</div>` : ''}
-        </div>
-        ${sub ? `<div class="face-sub">${sub}</div>` : ''}
-        <div class="pic">
-          ${cover
-            ? `<img class="shot" src="${cover}" alt="" decoding="async"
-                 onerror="this.classList.add('is-broken');this.removeAttribute('src')">`
-            : '<span class="pic-ph"></span>'}
-          <img class="frame" src="assets/card-frame.png" alt="">
-        </div>
-      </div>
-      <i class="cnr a"></i><i class="cnr b"></i><i class="cnr c"></i><i class="cnr d"></i>`;
+        ${cover
+          ? `<img class="cover" src="${cover}" alt="${title}" decoding="async">`
+          : '<span class="cover-ph"></span>'}
+      </div>`;
+    const img = el.querySelector('img.cover');
+    if (img) {
+      // 接口给了地址但取不到（CDN 换域名 / 防盗链）：退回随包封面，别留破图
+      img.addEventListener('error', () => {
+        if (fallback && img.getAttribute('src') !== fallback) {
+          img.src = fallback;
+          return;
+        }
+        img.classList.add('is-broken');
+      });
+    }
     el.addEventListener('click', () => openBook(b));
     return el;
   }
@@ -123,15 +128,11 @@
     el.className = 'book locked';
     el.style.animationDelay = ((i || 0) * 80) + 'ms';
     el.innerHTML = `
-      <div class="spine"><b>「未开放」</b></div>
+      <div class="spine"><b>未开放</b></div>
       <div class="face">
-        <div class="face-head">
-          <div class="face-title">${text}</div>
-          <div class="face-en">COMING SOON</div>
-        </div>
-        <div class="lock-note">${note}</div>
-      </div>
-      <i class="cnr a"></i><i class="cnr b"></i><i class="cnr c"></i><i class="cnr d"></i>`;
+        <img class="cover" src="assets/book-cover-locked.png" alt="未开放" decoding="async">
+        ${note ? `<span class="lock-note">${note}</span>` : ''}
+      </div>`;
     el.addEventListener('click', () => toast('这一卷官方还没开放，先看看已上架的卷册吧', 2600));
     return el;
   }
@@ -1022,11 +1023,12 @@
     el.style.width = Math.round(pct) + '%';
   }
 
-  async function doSync(silent) {
-    if (state.syncing) return;
+  async function doSync(silent, opts) {
+    if (state.syncing) return { ok: false, code: 'BUSY' };
+    const quiet = !!(opts && opts.quiet);
     state.syncing = true;
     $('btnSync').classList.add('is-busy');
-    $('syncState').textContent = '正在同步…';
+    if (!quiet) $('syncState').textContent = '正在同步…';
     setSyncLine(4);
 
     try {
@@ -1034,24 +1036,131 @@
         downloadImages: state.settings.downloadImages,
         onProgress: (p) => {
           setSyncLine(4 + (p.done / Math.max(1, p.total)) * 92);
-          $('syncState').textContent = `下载 ${p.done}/${p.total}`;
+          if (!quiet) $('syncState').textContent = `下载 ${p.done}/${p.total}`;
         },
       });
       setSyncLine(100);
       state.books = report.books || [];
       renderShelf();
+      watchUnlocks();
       $('syncState').textContent = report.updated ? '已更新' : '已是最新';
       if (!silent) toast(report.updated ? `同步完成，${state.books.length} 卷` : '已是最新版本');
       if (!state.books.length) fallbackDemo();
+      return { ok: true, report };
     } catch (e) {
       setSyncLine(null);
-      $('syncState').textContent = '同步失败';
-      handleSyncError(e, silent);
+      if (!quiet) $('syncState').textContent = '同步失败';
+      handleSyncError(e, silent || quiet, quiet);
+      return { ok: false, code: (e && e.code) || '', error: e };
     } finally {
       state.syncing = false;
       $('btnSync').classList.remove('is-busy');
       setTimeout(() => setSyncLine(null), 700);
     }
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /**
+   * 登录之后不能只试一次。
+   * 米游社通行证登录完成后，凭据要先落到 Cookie 容器、活动接口再认这个会话，
+   * 这两步之间常有几百毫秒到几秒的空窗；一次失败就判"未登录"会让用户反复手动点同步。
+   * 这里固定节奏重试：每轮先重新读一次 Cookie 容器（登录页刚写入的值可能下一轮才可见），
+   * 再打接口，直到 retcode 归零。全程不清 Cookie、不退出登录。
+   */
+  async function syncWithRetry(opts) {
+    const tries = Math.max(1, (opts && opts.tries) || 8);
+    const waits = [0, 1200, 2000, 3000, 4500, 6000, 8000, 10000, 12000];
+    let last = null;
+    for (let i = 0; i < tries; i++) {
+      if (waits[i]) await sleep(waits[i]);
+      if (B.isNative) {
+        const c = await B.auth.peek();
+        if (c && c.length > 8) Api.savedCookie = c;
+      }
+      last = await doSync(true, { quiet: true });
+      if (last.ok) {
+        if (i > 0) {
+          setSyncLine(100);
+          $('syncState').textContent = '已同步';
+          toast(`第 ${i + 1} 次尝试连通，已同步 ${state.books.length} 卷`, 2600);
+        }
+        return last;
+      }
+      // 网络整体不可用就没必要密集重试，拉长间隔交给下一轮
+      $('syncState').textContent = `接口未就绪 · 重试 ${i + 1}/${tries}`;
+      if (i === 0 && last.code === 'OFFLINE') {
+        await sleep(2500);
+      }
+    }
+    if (last && last.code === 'NO_LOGIN') {
+      $('syncState').textContent = '接口仍判定未登录';
+      toast('登录凭据已保存，但接口仍判定未登录。已保留登录状态，稍后会自动重试', 5200);
+      openSheet();
+      runProbe(true, { rounds: 3 });
+    } else if (last && last.code === 'OFFLINE') {
+      toast('网络不可用，已显示本地书库', 3000);
+    } else {
+      $('syncState').textContent = '同步失败';
+      toast('同步未完成，下次回到应用会自动重试', 3600);
+    }
+    return last || { ok: false };
+  }
+
+  /* ---------------- 到点自动下载 ----------------
+     未解锁的卷在接口里就带着 open_time。到点之后不必等用户点同步：
+     挂一个定时器，到点立刻拉一次接口并落盘；同时每 60 秒核对一次时间戳，
+     系统休眠、应用被挂起导致定时器错过时，回到前台也能补上。 */
+  const unlockTimers = [];
+  let lastUnlockAt = 0;
+
+  function clearUnlockTimers() {
+    while (unlockTimers.length) clearTimeout(unlockTimers.pop());
+  }
+
+  async function onUnlockDue(book) {
+    const t = (book && book.title) || '新卷';
+    $('syncState').textContent = `《${t}》已开放，正在下载…`;
+    toast(`《${t}》开放时间已到，开始下载设定集`, 4800);
+    const r = await syncWithRetry({ tries: 5 });
+    if (!r || !r.ok) return;
+    const nb = state.books.find((x) => x.slug === book.slug);
+    if (nb && nb.available) {
+      toast(`《${nb.title}》已下载 ${nb.pageCount} 页，可离线保存到相册`, 4200);
+    }
+  }
+
+  function watchUnlocks() {
+    clearUnlockTimers();
+    if (!B.isNative) return;
+    const now = Date.now();
+    state.books.forEach((b) => {
+      if (b.available || !b.opensAt || b.opensAt <= now) return;
+      const id = setTimeout(() => {
+        const k = unlockTimers.indexOf(id);
+        if (k >= 0) unlockTimers.splice(k, 1);
+        // setTimeout 最大约 24.8 天，超过 6 小时就分段续挂
+        const left = b.opensAt - Date.now();
+        if (left > 60000) { watchUnlocks(); return; }
+        onUnlockDue(b);
+      }, Math.min(b.opensAt - now, 6 * 3600 * 1000));
+      unlockTimers.push(id);
+    });
+  }
+
+  /** 兜底核对：定时器可能在挂起期间被丢弃，按时间戳补一次（5 分钟内不重复触发） */
+  function checkUnlocks() {
+    if (!state.loggedIn || state.syncing) return;
+    const now = Date.now();
+    const due = state.books.find((b) => b.opensAt && !b.available && b.opensAt <= now);
+    if (due) {
+      if (now - lastUnlockAt > 5 * 60 * 1000) {
+        lastUnlockAt = now;
+        onUnlockDue(due);
+      }
+      return;
+    }
+    watchUnlocks();
   }
 
   function fallbackDemo() {
@@ -1061,15 +1170,20 @@
     $('syncState').textContent = '演示数据';
   }
 
-  function handleSyncError(e, silent) {
+  function handleSyncError(e, silent, quiet) {
     const msg = (e && (e.message || e.reason)) || String(e);
+    if (quiet) {
+      // 重试链路里不打断用户，结论由 syncWithRetry 统一给出
+      if (!state.books.length) return;
+      return;
+    }
     if (msg.indexOf('NO_LOGIN') >= 0 || /登录/.test(msg)) {
       // 已经有凭证却仍被判未登录 —— 这时候再说「需要先登录」会与面板上的「已登录」自相矛盾，
       // 直接说明真实情况并跑一次探针，把结论落在具体环节上。
       if (state.loggedIn) {
         if (!silent) toast('已取得登录凭证，但接口仍判定未登录，正在诊断…', 3000);
         openSheet();
-        runProbe(true);
+        runProbe(true, { rounds: 3 });
       } else {
         if (!silent) toast('需要先登录米游社账号', 2600);
         openSheet();
@@ -1087,18 +1201,33 @@
   /* ---------------- 登录诊断 ---------------- */
   const AUTH_KEYS = ['ltuid_v2', 'ltoken_v2', 'ltmid_v2', 'account_id', 'cookie_token_v2'];
 
-  async function runProbe(quiet) {
+  /**
+   * 登录诊断。
+   * 一次探针失败不代表登录无效——登录页关闭的瞬间凭据可能还没同步到
+   * 网络栈的 Cookie 容器，活动接口据此判 -100。默认连探 3 轮（间隔递增），
+   * 任意一轮拿到 retcode 0 即判定接口可读。
+   */
+  async function runProbe(quiet, opts) {
+    const rounds = Math.max(1, (opts && opts.rounds) || 1);
     const val = $('authDiag');
     const note = $('authDiagNote');
-    if (val) val.textContent = '检测中…';
+    if (val) val.textContent = rounds > 1 ? `检测中 1/${rounds}…` : '检测中…';
 
-    const info = await B.auth.inspect();
+    let info = { keys: [], count: 0, cookie: '' };
+    let p = { supported: false, ok: false, retcode: -1 };
+    for (let i = 0; i < rounds; i++) {
+      if (i) await sleep(800 * i);
+      info = await B.auth.inspect();
+      p = await B.auth.probe();
+      if (Number(p.retcode) === 0) break;
+      if (val && rounds > 1) val.textContent = `检测中 ${i + 2 > rounds ? rounds : i + 2}/${rounds}…`;
+    }
+
     const missing = AUTH_KEYS.filter((k) => info.keys.indexOf(k) < 0);
     const structural = info.keys.length
       ? `Cookie ${info.count} 项，${missing.length ? '缺 ' + missing.join('/') : '关键项齐全'}`
       : '本地没有 Cookie';
 
-    const p = await B.auth.probe();
     state.auth = { keys: info.keys, count: info.count, probe: p };
 
     let verdict;
@@ -1139,9 +1268,10 @@
         state.loggedIn = true;
         refreshSettingsUI();
         $('uidText').textContent = '已连接米游社';
-        toast('登录成功，开始同步');
+        toast('登录成功，正在验证接口…');
         closeSheet();
-        doSync();
+        // 登录框关掉的那一刻，活动接口未必已经认这个会话，必须多轮探到通为止
+        syncWithRetry({ tries: 8 });
         return true;
       }
       if (r.reason === 'cancelled') {
@@ -1196,7 +1326,7 @@
     });
 
     // 顶栏
-    on($('btnSync'), 'click', () => doSync());
+    on($('btnSync'), 'click', () => (state.loggedIn ? syncWithRetry({ tries: 6 }) : doSync()));
     on($('btnSyncHero'), 'click', () => doSync());
     on($('btnSettings'), 'click', openSheet);
     on($('btnCloseSheet'), 'click', closeSheet);
@@ -1298,8 +1428,23 @@
       B.openExternal('https://music.apple.com/cn/album/genshin-impact-main-theme/1519189626?i=1519189629'));
     on($('btnLogin'), 'click', doLogin);
     on($('btnLogout'), 'click', doLogout);
-    on($('btnDiag'), 'click', () => runProbe(false));
+    on($('btnDiag'), 'click', async () => {
+      // 连探 3 轮；只要有一轮接口可读，立刻接着同步，不用用户再点一次
+      const r = await runProbe(false, { rounds: 3 });
+      if (r && r.probe && Number(r.probe.retcode) === 0) {
+        await sleep(300);
+        syncWithRetry({ tries: 4 });
+      }
+    });
+    let clearArm = 0;
     on($('btnClearCache'), 'click', async () => {
+      // 已下载的设定集是用户唯一能离线保存的原图，别让一次误触就清空
+      if (Date.now() - clearArm > 4000) {
+        clearArm = Date.now();
+        toast('再点一次「清理缓存」才会删除已下载的设定集原图', 4200);
+        return;
+      }
+      clearArm = 0;
       await Library.clear();
       state.books = [];
       renderShelf();
@@ -1433,7 +1578,14 @@
       B.on('appStateChange', ({ isActive }) => {
         if (isActive && state.settings.musicEnabled) Music.resume();
         if (!isActive) Music.pause();
+        // 回到前台：挂起期间错过的开放时间、断掉的同步都在这里补
+        if (isActive) checkUnlocks();
       });
+
+      // 每 60 秒核对一次「该开放但还没下载」的卷
+      setInterval(() => {
+        if (document.visibilityState === 'visible') checkUnlocks();
+      }, 60000);
     }
 
     step(100, '准备就绪');
@@ -1449,9 +1601,14 @@
 
       $('uidText').textContent = state.loggedIn ? '已连接米游社' : (B.isNative ? '未登录' : '预览模式');
 
-      // 自动同步：已经因登录触发过就跳过，避免重复请求
-      if (!justLoggedIn && state.settings.autoSync && B.isNative && state.loggedIn) {
-        setTimeout(() => doSync(true), 400);
+      // 有登录态就先跑多轮同步：刚登录时接口常常还没认这个会话，
+      // 单次失败不能让书架空着，更不能把登录态丢掉。
+      if (B.isNative && state.loggedIn) {
+        watchUnlocks();
+        setTimeout(() => {
+          if (justLoggedIn) syncWithRetry({ tries: 8 });
+          else if (state.settings.autoSync) syncWithRetry({ tries: 5 });
+        }, 400);
       }
     }, 1200);
   }

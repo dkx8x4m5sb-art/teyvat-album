@@ -172,13 +172,33 @@
     const available = everyPageFilled && (!opensAt || opensAt <= Date.now());
 
     /**
-     * 封面有两个官方字段，别混：
-     *   chapter_{id}_cover_1      —— 书本内页封面（打开后的第一页）
-     *   chapter_home_cover_{id}   —— 书架上的封面（活动页 homeCoverImage）
-     * 之前只认前者，且 decorate 又用本地缓存路径覆盖，缓存失效时整块封面就空了。
+     * 封面字段。活动页把「书架封面」和「内页封面」分成两个键：
+     *   chapter_home_cover_{id}   —— 书架/首页封面（活动页的 homeCoverImage）
+     *   chapter_{id}_cover_1      —— 打开书本后的第一页
+     * 实测只有最新一卷会带 home_cover，老卷可能两个键都空，
+     * 于是旧代码回落到「第一页」，书架上的旅行者卷就变成了内页角色图。
+     * 这里按优先级逐个试，并把「封面恰好等于某一页」判为无效——
+     * 宁可让 UI 用内置的官方封面，也不要拿内页冒充封面。
      */
-    const coverRaw = map.get(`chapter_${id}_cover_1`) || '';
-    const homeRaw = map.get(`chapter_home_cover_${id}`) || '';
+    const COVER_KEYS = [
+      `chapter_home_cover_${id}`,
+      `chapter_${id}_home_cover`,
+      `chapter_${id}_cover_1`,
+      `chapter_${id}_cover`,
+      `chapter_cover_${id}`,
+    ];
+    let homeRaw = '';
+    let pageCoverRaw = '';
+    for (const k of COVER_KEYS) {
+      const v = map.get(k) || '';
+      if (!v) continue;
+      if (k.indexOf('home') >= 0) { if (!homeRaw) homeRaw = v; }
+      else if (!pageCoverRaw) pageCoverRaw = v;
+    }
+    const coverRaw = homeRaw || pageCoverRaw;
+    const coverAbs = absUrl(coverRaw);
+    // 封面 URL 与正文某页相同 => 官方没给真封面，交给本地兜底
+    const coverIsPage = !!coverAbs && pages.some((p) => p.url === coverAbs);
 
     return {
       id,
@@ -186,8 +206,9 @@
       title: map.get(`chapter_${id}_title`) || CHAPTER_NAME[slug] || `第 ${id} 卷`,
       subtitle: available ? '设定集' : '尚未开放',
       volume: id === 1 ? '壹' : id === 2 ? '贰' : String(id),
-      cover: absUrl(coverRaw),
-      homeCover: absUrl(homeRaw),
+      cover: coverIsPage ? '' : absUrl(pageCoverRaw),
+      homeCover: coverIsPage ? '' : coverAbs,
+      coverIsPage,
       icon: absUrl(map.get(`chapter_${id}_icon`) || ''),
       bgm: absUrl(map.get(`chapter_bgm_${id}`) || ''),
       opensAt,
@@ -299,7 +320,15 @@
             open_time: pick(dRaw, ['open_time', 'openTime']) || b.opensAt,
             contents: pick(dRaw, ['contents', 'content_list']) || [],
           });
-          Object.assign(b, merged, { title: merged.title || b.title, bgm: merged.bgm || b.bgm });
+          // 详情接口只给正文，通常不带封面；直接 Object.assign 会把 /index 里
+          // 已经拿到的封面覆盖成空串，书架随即退回第一页。这里逐项取"非空者优先"。
+          Object.assign(b, merged, {
+            title: merged.title || b.title,
+            bgm: merged.bgm || b.bgm,
+            cover: merged.cover || b.cover,
+            homeCover: merged.homeCover || b.homeCover,
+            icon: merged.icon || b.icon,
+          });
         } catch (e) { /* 忽略 */ }
       }
 

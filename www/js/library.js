@@ -28,9 +28,9 @@
 
     /**
      * 把落盘信息挂到页面对象上，供 UI 直接取 src。
-     * 封面这里踩过坑：以前用「第一页本地缓存」直接覆盖 cover，
-     * 缓存目录被清掉（或首次安装尚未下载）时本地路径全部失效，
-     * 书架整块封面就变成破图。现在官方字段优先，本地只做补充。
+     * 封面只用官方字段，**不再拿第一页顶替**——两者构图完全不同
+     * （封面是整本蓝底书封，第一页是角色立绘），混用会让书架张冠李戴。
+     * 官方字段缺失时由 UI 读取随包内置的官方封面。
      */
     decorate(books) {
       return (books || []).map((b) => {
@@ -38,10 +38,8 @@
           const src = p.file ? B.fs.toSrc(p.file) : '';
           return Object.assign({}, p, { src });
         });
-        const firstLocal = (pages.find((p) => p.src) || {}).src || '';
-        const remote = (pages[0] && pages[0].url) || '';
-        const cover = b.homeCover || b.cover || firstLocal || remote;
-        return Object.assign({}, b, { pages, cover, coverLocal: firstLocal });
+        const cover = b.homeCover || b.cover || '';
+        return Object.assign({}, b, { pages, cover });
       });
     },
 
@@ -105,23 +103,29 @@
 
       for (const b of books) {
         const old = prevMap.get(b.slug);
-        const oldPages = new Map(((old && old.pages) || []).map((p) => [p.url, p.file]));
+        const oldPages = ((old && old.pages) || []);
+        // 双重索引：官方 CDN 换域名时 url 会变，但文件名（chapter_1_content_3）不变，
+        // 只按 url 匹配会导致同一张图被重下、旧文件变成孤儿。
+        const byUrl = new Map();
+        const byName = new Map();
+        for (const it of oldPages) {
+          if (it.url) byUrl.set(it.url, it);
+          if (it.name) byName.set(it.name, it);
+        }
 
         for (const p of b.pages) {
-          const hit = oldPages.get(p.url);
-          if (hit && await B.fs.exists(hit)) {
-            p.file = hit;
+          const prevPage = byUrl.get(p.url) || byName.get(p.name) || null;
+          const prevFile = (prevPage && prevPage.file) || '';
+          const prevOk = prevFile ? await B.fs.exists(prevFile) : false;
+
+          if (prevFile) p.file = prevFile;         // 引用先留住，绝不因一次失败而丢
+          if (prevOk) {
+            p.cached = true;
             done++;
             onProgress({ done, total, book: b.title });
             continue;
           }
-          if (!downloadImages) {
-            done++;
-            onProgress({ done, total, book: b.title });
-            continue;
-          }
-          if (!B.isNative) {
-            // 浏览器不落盘，直接用远程地址
+          if (!downloadImages || !B.isNative) {
             done++;
             onProgress({ done, total, book: b.title });
             continue;
@@ -131,13 +135,19 @@
             const path = `${fileFor(b, p)}.${extOf(mime)}`;
             await B.fs.writeBase64(path, b64);
             p.file = path;
+            p.cached = true;
             updated = true;
           } catch (e) {
-            p.file = '';
+            // 下载失败：保留旧引用（可能只是网络抖动），下次同步再补
+            if (!p.file) p.file = prevFile || '';
           }
           done++;
           onProgress({ done, total, book: b.title });
         }
+
+        // 每卷落盘完立即记一次账：中途被系统挂起或杀掉时，
+        // 已下载的卷不会变成「有文件但 manifest 里没记录」的孤儿。
+        await this.saveManifest(books);
       }
 
       if (!updated) {
