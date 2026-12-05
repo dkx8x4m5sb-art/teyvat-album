@@ -297,7 +297,7 @@
     rz.reset();
     renderPages(false);
     saveProgress(b, state.page);
-    if (b.demo) toast('未登录：当前是空白页模板，登录后才会加载本书正文', 3600);
+    if (b.demo) toast('当前是官方空白页模板，接口连通后会自动加载本书正文', 3600);
     if (b.bgm) Music.play({ chapterSrc: b.bgm, chapterName: b.title });
     else Music.play({});
   }
@@ -1173,8 +1173,9 @@
   function handleSyncError(e, silent, quiet) {
     const msg = (e && (e.message || e.reason)) || String(e);
     if (quiet) {
-      // 重试链路里不打断用户，结论由 syncWithRetry 统一给出
-      if (!state.books.length) return;
+      // 重试链路里不打断用户，结论由 syncWithRetry 统一给出；
+      // 但书架不能空着，至少让本地库/演示数据撑住界面
+      if (!state.books.length) fallbackDemo();
       return;
     }
     if (msg.indexOf('NO_LOGIN') >= 0 || /登录/.test(msg)) {
