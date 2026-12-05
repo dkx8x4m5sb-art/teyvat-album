@@ -6,6 +6,8 @@
 
   const ROOT = 'library';
   const MANIFEST = ROOT + '/manifest.json';
+  /** manifest 结构版本：v2 起封面只认官方封面字段，不再有「第一页当封面」的旧值 */
+  const MANIFEST_V = 2;
 
   function extOf(mime) {
     if (!mime) return 'jpg';
@@ -47,7 +49,7 @@
       if (!B.isNative) {
         try {
           const raw = localStorage.getItem('ta:manifest');
-          return raw ? this.decorate(JSON.parse(raw).books) : [];
+          return raw ? this.decorate(this.migrate(JSON.parse(raw)).books) : [];
         } catch (e) {
           return [];
         }
@@ -56,10 +58,27 @@
       if (!b64) return [];
       try {
         const json = JSON.parse(decodeURIComponent(escape(atob(b64))));
-        return this.decorate(json.books || []);
+        return this.decorate(this.migrate(json).books || []);
       } catch (e) {
         return [];
       }
+    },
+
+    /**
+     * 旧版 manifest 里的 cover 可能是「第一页」或本地文件路径，
+     * 那是拿内页冒充封面留下的脏值。升级后直接丢掉，
+     * 让 UI 退回随包内置的官方封面。
+     */
+    migrate(json) {
+      const j = json || {};
+      if ((Number(j.v) || 1) >= MANIFEST_V) return j;
+      (j.books || []).forEach((b) => {
+        const old = b.cover;
+        b.cover = '';
+        if (b.homeCover && b.homeCover === old) b.homeCover = '';
+      });
+      j.v = MANIFEST_V;
+      return j;
     },
 
     async saveManifest(books) {
@@ -72,7 +91,7 @@
           index: p.index, url: p.url, name: p.name || '', file: p.file || '',
         })),
       }));
-      const text = JSON.stringify({ at: Date.now(), books: plain });
+      const text = JSON.stringify({ v: MANIFEST_V, at: Date.now(), books: plain });
       if (!B.isNative) {
         try { localStorage.setItem('ta:manifest', text); } catch (e) { /* 配额 */ }
         return;

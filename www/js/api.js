@@ -60,7 +60,8 @@
   function absUrl(raw) {
     let s = String(raw == null ? '' : raw).trim();
     if (!s) return '';
-    if (/^(data|blob):/i.test(s)) return s;
+    // 已经是可直接使用的地址（内联数据 / 本地文件 / Capacitor 虚拟域）
+    if (/^(data|blob|file|capacitor):/i.test(s)) return s;
     // 应用内自带的资源（assets/…）不能拼到活动域名上，否则必然 404
     if (/^assets\//i.test(s)) return s;
     s = hiRes(s);

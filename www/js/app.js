@@ -82,10 +82,13 @@
   };
 
   function coverFor(b) {
+    const pages = (b && b.pages) || [];
+    const pageUrls = new Set(pages.map((p) => p.url).filter(Boolean));
     const list = [b && b.homeCover, b && b.cover];
     for (const c of list) {
       const s = absSrc(c);
-      if (s) return s;
+      // 封面地址恰好等于正文某一页 => 官方没给封面，别把它当封面用
+      if (s && !pageUrls.has(s)) return s;
     }
     const local = LOCAL_COVER[b && b.slug];
     return local || '';
