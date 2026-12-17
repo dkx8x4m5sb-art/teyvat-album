@@ -696,9 +696,12 @@ body.is-reading .topbar { display: none; }
   touch-action: none;
 }
 .lb-stage img {
+  position: absolute; left: 0; top: 0;
+  /* 尺寸由 JS 写死（已烘焙的显示尺寸），原点取左上角：
+     拖动时只改 translate3d，不再经过 transform: scale，图层分辨率全程一致 */
+  transform-origin: 0 0;
   max-width: none; max-height: none;
   object-fit: contain;
-  transform-origin: center center;
   transition: transform .2s var(--ease);
   backface-visibility: hidden;
   opacity: 0;

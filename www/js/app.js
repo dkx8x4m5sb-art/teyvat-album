@@ -419,16 +419,16 @@
     open: false,
     pages: [],
     i: 0,
+    /** 总显示倍率（相对 fit 后的基准尺寸） */
     scale: 1,
+    /** 已烘焙进 width/height 的倍率；scale 与它的差值只靠 transform 临时补足 */
+    baked: 1,
     tx: 0,
     ty: 0,
-    pts: new Map(),
-    startDist: 0,
-    startScale: 1,
-    startX: 0,
-    startY: 0,
-    lastTap: 0,
-    dragging: false,
+    baseW: 0,
+    baseH: 0,
+    renderScale: 1,
+    maxScale: 4,
 
     show(pages, index) {
       this.pages = pages || [];
@@ -460,15 +460,24 @@
       const h = nh / dpr;
       // 只缩小不放大：图比屏幕小就按 1:1 摆着，别拉大
       const k = Math.min(1, r.width / w, r.height / h);
-      img.style.width = Math.round(w * k) + 'px';
-      img.style.height = Math.round(h * k) + 'px';
+      this.baseW = Math.max(1, Math.round(w * k));
+      this.baseH = Math.max(1, Math.round(h * k));
       // 记下显示尺寸，手势里算边界直接用，不再每帧读 clientWidth（那会强制同步布局）
-      this.baseW = Math.round(w * k);
-      this.baseH = Math.round(h * k);
       this._rect = null;
       this.renderScale = k;            // 相对原图的显示比例
-      this.maxScale = Math.max(1.2, 1 / k);  // 放大到原图 1:1 为上限
+      // 放大上限：原图 1:1，同时限制单图层纹理面积（≤16M 物理像素）防爆内存
+      const fitPx = (this.baseW * dpr) * (this.baseH * dpr);
+      const areaScale = Math.sqrt(16e6 / Math.max(1, fitPx));
+      this.maxScale = Math.max(1.2, Math.min(1 / k, areaScale));
       this.natural = { w: nw, h: nh };
+      // 初始布局尺寸就是基准尺寸：此时 baked = scale = 1，纯平移不用缩放
+      this.scale = 1;
+      this.baked = 1;
+      this.tx = 0;
+      this.ty = 0;
+      img.style.transition = '';
+      img.style.width = this.baseW + 'px';
+      img.style.height = this.baseH + 'px';
       this._pct = -1;
       const hint = $('lbHint');
       if (hint) hint.textContent = `原图 ${nw} × ${nh} · 双指缩放 · 双击放大`;
@@ -503,21 +512,63 @@
     },
 
     reset() {
+      // 不在这里改 baked/width：要等新图 onload 的 fit() 一起重置，
+      // 否则布局尺寸和 baked 会短暂对不上
       this.scale = 1; this.tx = 0; this.ty = 0;
       this.apply();
     },
 
     /**
-     * 每帧只做一件事：写 transform。
-     * 之前这里顺手改了 zoomtag 的 textContent 和 hint 的 opacity，
-     * 等于每帧触发一次文字重排 —— 捏合时掉帧、跟手感差就是它造成的。
+     * 每帧只写一个 transform，别的什么都不做。
+     * 元素以左上角为原点绝对定位：显示宽高 = base * scale，
+     * 但真正光栅化的尺寸 = width/height（已烘焙的 baked 倍率）。
+     * 拖动时 scale === baked，rel = 1，只有 translate3d —— 合成器平移，
+     * 不重排、不重光栅化，清晰度和静止时一致；捏合过程中才用 scale(rel) 补差。
      */
     apply() {
       const img = $('lbImg');
-      if (!img) return;
-      // translate3d 强制走合成层，避免每帧重新光栅化整块图片
-      img.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
-      this.syncTag();
+      if (!img || !this.baseW) return;
+      const r = this.stageRect();
+      const s = this.scale;
+      const rel = s / (this.baked || 1);
+      const w = this.baseW * s;
+      const h = this.baseH * s;
+      const x = (r.width - w) / 2 + this.tx;
+      const y = (r.height - h) / 2 + this.ty;
+      img.style.transform = rel === 1
+        ? `translate3d(${x}px, ${y}px, 0)`
+        : `translate3d(${x}px, ${y}px, 0) scale(${rel})`;
+    },
+
+    /**
+     * 把当前 scale 烘焙进布局宽高。
+     * 之前一直用 transform: scale() 做大图缩放，WebKit 会按原始 layout 尺寸
+     * 光栅化图层（层是低清的），放大后看着糊；拖动时又在动画中不重绘，
+     * 抬手静止才重新按放大后的尺寸光栅化（「停一下才变清晰」）。
+     * 烘焙后图层本身就有放大后的分辨率，拖动只是 translate3d，全程都清晰。
+     */
+    bake() {
+      const img = $('lbImg');
+      if (!img || !this.baseW) return;
+      const s = this.scale;
+      if (Math.abs(s - (this.baked || 1)) < 1e-4) return;
+      const prev = img.style.transition;
+      // 切换布局尺寸和矩阵必须同一帧瞬时完成，否则会被 .2s 的 transform 过渡动画化
+      img.style.transition = 'none';
+      this.baked = s;
+      img.style.width = (this.baseW * s) + 'px';
+      img.style.height = (this.baseH * s) + 'px';
+      this.apply();
+      void img.offsetWidth;
+      img.style.transition = prev || '';
+    },
+
+    /** 双击 / 按钮 / 滚轮缩放结束后再烘焙，过渡动画照常走 */
+    scheduleBake() {
+      clearTimeout(this._bakeTimer);
+      this._bakeTimer = setTimeout(() => {
+        if (this.open && this.baked !== this.scale) this.bake();
+      }, 230);
     },
 
     /** 百分比标签按 100ms 节流，且只在数字变化时改 DOM */
@@ -543,16 +594,6 @@
       tag.classList.toggle('is-max', real >= 0.999);
     },
 
-    /** touchmove 一帧可能来好几个事件，合并成一次写 */
-    schedule() {
-      if (this._pending) return;
-      this._pending = true;
-      requestAnimationFrame(() => {
-        this._pending = false;
-        this.apply();
-      });
-    },
-
     zoom(factor, cx, cy) {
       const prev = this.scale;
       const max = this.maxScale || 4;
@@ -566,8 +607,16 @@
         this.tx = ox - (ox - this.tx) * k;
         this.ty = oy - (oy - this.ty) * k;
       }
+      if (this.scale > 1) {
+        const r = this.stageRect();
+        const mx = Math.max(0, (this.baseW * this.scale - r.width) / 2);
+        const my = Math.max(0, (this.baseH * this.scale - r.height) / 2);
+        this.tx = clamp(this.tx, -mx, mx);
+        this.ty = clamp(this.ty, -my, my);
+      }
       this.apply();
       this.syncTag(true);
+      this.scheduleBake();
     },
 
     prev() { if (this.i > 0) { this.i--; this.render(); } },
@@ -619,6 +668,9 @@
       stage.addEventListener('touchstart', (e) => {
         // 每次落指重新量一次舞台（旋转、键盘收起都会改变尺寸），手势过程中不再读
         this._rect = null;
+        clearTimeout(this._bakeTimer);
+        // 上一个缩放动画还没烘焙就先瞬时落到终值，手势中途不再切布局尺寸
+        if (this.baked !== this.scale) this.bake();
         img.style.transition = 'none';
         if (e.touches.length === 2) {
           clearHold();
@@ -659,8 +711,16 @@
           this.scale = next;
           this.tx = mid.x - (this._mid.x - this._baseTx) * k;
           this.ty = mid.y - (this._mid.y - this._baseTy) * k;
-          if (this.scale <= 1.001) { this.scale = 1; this.tx = 0; this.ty = 0; }
-          this.schedule();
+          if (this.scale <= 1.001) {
+            this.scale = 1; this.tx = 0; this.ty = 0;
+          } else {
+            const m = limit();
+            this.tx = clamp(this.tx, -m.x, m.x);
+            this.ty = clamp(this.ty, -m.y, m.y);
+          }
+          // 直接写，不再绕 rAF：少一帧排队延迟，更跟手
+          this.apply();
+          this.syncTag();
           if (e.cancelable) e.preventDefault();
           return;
         }
@@ -669,9 +729,10 @@
           const dx = p.x - sx, dy = p.y - sy;
           if (!moved && Math.abs(dx) + Math.abs(dy) > 6) { moved = true; clearHold(); }
           if (this.scale > 1) {
-            this.tx = baseTx + dx;
-            this.ty = baseTy + dy;
-            this.schedule();
+            const m = limit();
+            this.tx = clamp(baseTx + dx, -m.x, m.x);
+            this.ty = clamp(baseTy + dy, -m.y, m.y);
+            this.apply();
           } else if (moved && (Math.abs(dx) > 46 || Math.abs(dy) > 46)) {
             // 未放大时左右滑动切图
             if (Math.abs(dx) > Math.abs(dy) * 1.2) {
@@ -685,34 +746,41 @@
 
       const up = (e) => {
         clearHold();
-        // 抬手恢复 CSS 过渡，越界回弹才有连贯的收束动画
-        img.style.transition = '';
         if (mode === 2) {
           if (e.touches.length < 2) {
-            mode = this.scale > 1 ? 1 : 0;
-            if (mode === 1) {
-              const t = e.touches[0];
-              const p = rel(t);
+            settle();
+            this.bake();
+            if (this.scale > 1 && e.touches.length === 1) {
+              // 还有一根手指在屏上：保持无过渡，接着拖动不会被 .2s 过渡拖出迟滞
+              mode = 1;
+              const p = rel(e.touches[0]);
               sx = p.x; sy = p.y; baseTx = this.tx; baseTy = this.ty;
+            } else {
+              mode = 0;
+              img.style.transition = '';
             }
           }
-          settle();
           return;
         }
         if (mode === 1) {
           if (!moved) {
             const now = Date.now();
             if (now - lastTap < 280) {
-              $('lbImg').style.transition = '';
-              this.zoom(this.scale > 1 ? 0.001 : 2.4, e.changedTouches[0].clientX, e.changedTouches[0].clientY);
               lastTap = 0;
+              mode = 0;
+              img.style.transition = '';
+              this.zoom(this.scale > 1 ? 0.001 : 2.4, e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+              return;
             } else {
               lastTap = now;
             }
           }
           settle();
+          this.bake();
           mode = 0;
+          img.style.transition = '';
         }
+        if (e.touches.length === 0) img.style.transition = '';
       };
       stage.addEventListener('touchend', up);
       stage.addEventListener('touchcancel', up);
