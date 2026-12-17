@@ -1065,6 +1065,9 @@
       void el.offsetWidth;
       el.style.transition = prev || '';
       this._rect = null;
+      // 旋转 / 切单双页后页框尺寸变了，缩放上限要按新尺寸重算
+      // （图片没重新加载，onload 不会再触发 calibrate）
+      this.calibrate();
     },
     zoomAt(next, mx, my) {
       next = clamp(next, 1, this.max);
@@ -1917,13 +1920,29 @@
       ['--sal', 'safe-area-inset-left', m.left],
       ['--sar', 'safe-area-inset-right', m.right],
     ];
+    let changed = false;
     for (const [v, envName, px] of list) {
       const want = Math.round(Number(px) || 0);
-      if (want <= 0) continue;
-      if (envPx(envName) > 0) continue;
-      root.style.setProperty(v, want + 'px');
+      const cur = root.style.getPropertyValue(v);
+      if (want > 0) {
+        if (envPx(envName) > 0) {
+          if (cur) { root.style.removeProperty(v); changed = true; }
+          continue;
+        }
+        if (cur !== want + 'px') {
+          root.style.setProperty(v, want + 'px');
+          changed = true;
+        }
+      } else if (cur) {
+        // 横屏转回竖屏时左右安全区归零，必须把上一轮注入的值撤掉，
+        // 否则页面会一直留着 59px 的左右留白
+        root.style.removeProperty(v);
+        changed = true;
+      }
     }
     if (m.dpr) root.style.setProperty('--dpr', String(m.dpr));
+    // 安全区变化会改变阅读区宽度，已打开的书要按新宽度重算页框
+    if (changed && state.book) renderPages(false);
   }
 
   async function boot() {

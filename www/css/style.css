@@ -325,7 +325,7 @@ svg circle[fill="currentColor"] { fill: currentColor; stroke: none; }
   position: relative; z-index: 30;
   flex: 0 0 auto;
   min-height: 52px;
-  padding: calc(var(--sat) + 8px) var(--s3) 8px;
+  padding: calc(var(--sat) + 8px) calc(var(--s3) + var(--sar)) 8px calc(var(--s3) + var(--sal));
   display: flex; align-items: center; justify-content: space-between;
   background: linear-gradient(180deg, rgba(14, 8, 9, .9), rgba(14, 8, 9, .55) 62%, transparent);
 }
@@ -386,7 +386,7 @@ body.is-reading .topbar { display: none; }
 .shelf-inner {
   position: relative; z-index: 4;
   height: 100%;
-  padding: 0 20px;
+  padding: 0 calc(20px + var(--sar)) 0 calc(20px + var(--sal));
   overflow-y: auto; -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
   display: flex; flex-direction: column;
@@ -552,7 +552,7 @@ body.is-reading .topbar { display: none; }
 .reader-top {
   position: relative; z-index: 10;
   flex: 0 0 auto;
-  padding: calc(var(--sat) + 6px) var(--s3) 8px;
+  padding: calc(var(--sat) + 6px) calc(var(--s3) + var(--sar)) 8px calc(var(--s3) + var(--sal));
   display: flex; align-items: center; gap: 12px;
   background: linear-gradient(180deg, rgba(10, 5, 6, .82), rgba(10, 5, 6, .2) 78%, transparent);
 }
@@ -577,7 +577,7 @@ body.is-reading .topbar { display: none; }
   position: relative; z-index: 4;
   flex: 1; min-height: 0;
   display: flex; align-items: center;
-  padding: 4px 0 6px;
+  padding: 4px var(--sar) 6px var(--sal);
   touch-action: none;
 }
 .reader-zoom {
@@ -599,7 +599,9 @@ body.is-reading .topbar { display: none; }
 
 .page {
   position: relative; margin: 0;
-  height: 100%; flex: 0 1 auto; max-width: 50%;
+  /* min-width:0 必须有：iOS WebKit 里 flex 项的自动最小宽度等于图片内容宽，
+     会压过 max-width:50%，横屏遇到宽幅页时整页被撑到内容宽、右页直接挤出屏幕 */
+  height: 100%; flex: 0 1 auto; min-width: 0; max-width: 50%;
   display: flex; align-items: center; justify-content: center;
   overflow: hidden;
 }
@@ -629,19 +631,19 @@ body.is-reading .topbar { display: none; }
 .edge svg { width: 22px; height: 22px; }
 .edge:active { color: var(--gold-hi); }
 .edge:disabled { opacity: .14; }
-.edge-l { left: 0; }
-.edge-r { right: 0; }
+.edge-l { left: var(--sal); }
+.edge-r { right: var(--sar); }
 
 .reader-foot {
   position: relative; z-index: 10;
   flex: 0 0 auto;
   min-height: 56px;
-  padding: 4px var(--s3) calc(10px + var(--sab));
+  padding: 4px calc(var(--s3) + var(--sar)) calc(10px + var(--sab)) calc(var(--s3) + var(--sal));
   display: flex; align-items: center; gap: 10px;
   background: linear-gradient(0deg, rgba(10, 5, 6, .88), rgba(10, 5, 6, .3) 76%, transparent);
 }
 .reader-foot::before {
-  content: ""; position: absolute; left: var(--s3); right: var(--s3); top: 0; height: 1px;
+  content: ""; position: absolute; left: calc(var(--s3) + var(--sal)); right: calc(var(--s3) + var(--sar)); top: 0; height: 1px;
   background: linear-gradient(90deg, transparent, var(--line-2), transparent);
 }
 .reader-progress {
@@ -670,7 +672,7 @@ body.is-reading .topbar { display: none; }
   opacity: 0; visibility: hidden;
   transition: opacity var(--t-sheet) var(--ease), visibility var(--t-sheet);
   display: flex; flex-direction: column;
-  padding-top: var(--sat);
+  padding: var(--sat) var(--sar) 0 var(--sal);
 }
 .lightbox.is-open { opacity: 1; visibility: visible; }
 
@@ -743,8 +745,8 @@ body.is-reading .topbar { display: none; }
 .lb-edge svg { width: 22px; height: 22px; }
 .lb-edge:active { color: var(--gold-hi); }
 .lb-edge:disabled { opacity: .12; }
-.lb-edge.l { left: 0; }
-.lb-edge.r { right: 0; }
+.lb-edge.l { left: var(--sal); }
+.lb-edge.r { right: var(--sar); }
 
 /* ==========================================================================
    菜单抽屉（右侧）
@@ -760,7 +762,7 @@ body.is-reading .topbar { display: none; }
 .menu {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 79;
   width: min(310px, 84vw);
-  padding: calc(var(--sat) + 18px) 18px calc(16px + var(--sab));
+  padding: calc(var(--sat) + 18px) calc(18px + var(--sar)) calc(16px + var(--sab)) calc(18px + var(--sal));
   display: flex; flex-direction: column;
   background:
     linear-gradient(180deg, rgba(255, 214, 150, .05), transparent 34%),
@@ -945,7 +947,7 @@ body.is-reading .topbar { display: none; }
   position: relative; z-index: 2;
   flex: 0 0 auto;
   display: flex; align-items: center; justify-content: space-between;
-  padding: calc(var(--sat) + 10px) var(--s3) 12px;
+  padding: calc(var(--sat) + 10px) calc(var(--s3) + var(--sar)) 12px calc(var(--s3) + var(--sal));
   background: rgba(14, 8, 9, .72);
   border-bottom: 1px solid var(--line);
 }
@@ -960,7 +962,7 @@ body.is-reading .topbar { display: none; }
   flex: 1;
   overflow-y: auto; -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  padding: 4px var(--s3) calc(36px + var(--sab));
+  padding: 4px calc(var(--s3) + var(--sar)) calc(36px + var(--sab)) calc(var(--s3) + var(--sal));
 }
 
 .sect { padding: 22px 0 6px; border-bottom: 1px solid rgba(211, 188, 142, .1); }
@@ -1027,6 +1029,12 @@ body.is-reading .toast { bottom: calc(84px + var(--sab)); }
   .book { --book-h: 210px; }
   .shelf-list { gap: 22px; }
   .shelf-head { padding-bottom: 14px; }
+  /* 横屏可用高度本来就小，上下栏收窄、字号缩小，把空间还给纸面 */
+  .reader-top { padding-top: calc(var(--sat) + 2px); padding-bottom: 4px; }
+  .reader-foot { min-height: 44px; padding-top: 0; padding-bottom: calc(4px + var(--sab)); }
+  .reader-top .ring, .reader-foot .ring { width: 36px; height: 36px; }
+  .reader-top .ring svg, .reader-foot .ring svg { width: 16px; height: 16px; }
+  .pg-label, .pg-total { font-size: 11px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
