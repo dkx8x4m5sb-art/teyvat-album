@@ -865,10 +865,15 @@ body.is-reading .topbar { display: none; }
     var(--panel-2);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-3);
-  transform: translateY(calc(100% + 20px));
-  transition: transform var(--t-sheet) var(--ease);
+  /* 隐藏时必须把安全区一起算进去：bottom 已经抬了 var(--sab)，
+     只下移 100% + 20px 会留下 sab - 10 像素在屏幕底边（iPhone 上就是
+     设置页底部那条带小横杠的「空栏」）。这里多移一段并关掉可见性。 */
+  transform: translateY(calc(100% + 40px + var(--sab)));
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform var(--t-sheet) var(--ease), visibility var(--t-sheet);
 }
-.hold.is-open { transform: none; }
+.hold.is-open { transform: none; visibility: visible; pointer-events: auto; }
 .hold-grip {
   width: 34px; height: 4px; margin: 0 auto 8px;
   border-radius: 2px;

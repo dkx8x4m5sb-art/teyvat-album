@@ -27,11 +27,39 @@
     syncing: false,
     loggedIn: false,
     loggingIn: false,
+    loggingOut: false,
+    probing: false,
     loginAutoOff: false,
     settingsOpen: false,
     /** 最近一次登录诊断结果：{ keys, count, probe } */
     auth: null,
   };
+
+  /** 从 `k=v; k2=v2` 形式的 Cookie 串取出键值表（只看键名，不改值） */
+  function cookieMap(str) {
+    const m = Object.create(null);
+    String(str || '').split(';').forEach((part) => {
+      const i = part.indexOf('=');
+      if (i <= 0) return;
+      const k = part.slice(0, i).trim();
+      const v = part.slice(i + 1).trim();
+      if (k && v) m[k] = v;
+    });
+    return m;
+  }
+
+  /**
+   * 关键登录凭据是否齐全：ltuid + ltoken + (ltmid 或 account_id)。
+   * 只看「有没有 Cookie」不够——登录页在验证中途就可能写入零星 Cookie，
+   * 拿它当登录成功会提前收尾，接口仍返回 -100，用户被迫再验证一遍。
+   */
+  function hasAuthCookie(str) {
+    const m = cookieMap(str);
+    const hasUid = !!(m.ltuid_v2 || m.ltuid);
+    const hasToken = !!(m.ltoken_v2 || m.ltoken);
+    const hasMid = !!(m.ltmid_v2 || m.ltmid || m.account_id || m.account_id_v2);
+    return hasUid && hasToken && hasMid;
+  }
 
   /* ---------------- 主题 ---------------- */
   const THEME_COLOR = {
@@ -1183,6 +1211,9 @@
       state.books = report.books || [];
       renderShelf();
       watchUnlocks();
+      // 接口已经返回 retcode 0，顺手把设置页的「接口校验」更新掉，
+      // 不让用户还得自己点一次「诊断登录状态」才知道结果
+      if (state.loggedIn) markInterfaceReadable();
       $('syncState').textContent = report.updated ? '已更新' : '已是最新';
       if (!silent) toast(report.updated ? `同步完成，${state.books.length} 卷` : '已是最新版本');
       if (!state.books.length) fallbackDemo();
@@ -1341,6 +1372,30 @@
 
   /* ---------------- 登录诊断 ---------------- */
   const AUTH_KEYS = ['ltuid_v2', 'ltoken_v2', 'ltmid_v2', 'account_id', 'cookie_token_v2'];
+  const DIAG_HINT = '登录在米游社官方页面完成，凭据不经过本应用，只在本地保存会话 Cookie。';
+
+  function structuralNote(info) {
+    const missing = AUTH_KEYS.filter((k) => info.keys.indexOf(k) < 0);
+    return info.keys.length
+      ? `Cookie ${info.count} 项，${missing.length ? '缺 ' + missing.join('/') : '关键项齐全'}`
+      : '本地没有 Cookie';
+  }
+
+  /** 同步成功后由接口结果直接标记状态，不必再跑一轮探针 */
+  async function markInterfaceReadable() {
+    let info = { keys: [], count: 0 };
+    try { info = await B.auth.inspect(); } catch (e) { /* 忽略 */ }
+    if (!info || !info.keys) return;
+    state.auth = {
+      keys: info.keys,
+      count: info.count,
+      probe: { supported: true, ok: true, retcode: 0 },
+    };
+    const val = $('authDiag');
+    if (val) val.textContent = '接口可读';
+    const note = $('authDiagNote');
+    if (note) note.textContent = '· ' + structuralNote(info);
+  }
 
   /**
    * 登录诊断。
@@ -1349,44 +1404,50 @@
    * 任意一轮拿到 retcode 0 即判定接口可读。
    */
   async function runProbe(quiet, opts) {
+    // 上一次还没结束就忽略重复点击，避免并发探针互相覆盖、前一个永不回包
+    if (state.probing) return state.auth;
+    state.probing = true;
+    const btn = $('btnDiag');
+    if (btn) btn.disabled = true;
     const rounds = Math.max(1, (opts && opts.rounds) || 1);
     const val = $('authDiag');
     const note = $('authDiagNote');
-    if (val) val.textContent = rounds > 1 ? `检测中 1/${rounds}…` : '检测中…';
 
-    let info = { keys: [], count: 0, cookie: '' };
-    let p = { supported: false, ok: false, retcode: -1 };
-    for (let i = 0; i < rounds; i++) {
-      if (i) await sleep(800 * i);
-      info = await B.auth.inspect();
-      p = await B.auth.probe();
-      if (Number(p.retcode) === 0) break;
-      if (val && rounds > 1) val.textContent = `检测中 ${i + 2 > rounds ? rounds : i + 2}/${rounds}…`;
+    try {
+      if (val) val.textContent = rounds > 1 ? `检测中 1/${rounds}…` : '检测中…';
+
+      let info = { keys: [], count: 0, cookie: '' };
+      let p = { supported: false, ok: false, retcode: -1 };
+      for (let i = 0; i < rounds; i++) {
+        if (i) await sleep(800 * i);
+        info = await B.auth.inspect();
+        p = await B.auth.probe();
+        if (Number(p.retcode) === 0) break;
+        if (val && rounds > 1) val.textContent = `检测中 ${i + 2 > rounds ? rounds : i + 2}/${rounds}…`;
+      }
+
+      const structural = structuralNote(info);
+      state.auth = { keys: info.keys, count: info.count, probe: p };
+
+      let verdict;
+      if (!p.supported) verdict = '原生层不支持探针';
+      else if (p.ok === false) verdict = '探针未跑通';
+      else if (Number(p.retcode) === 0) verdict = '接口可读';
+      else if (Number(p.retcode) === -100) verdict = '接口判定未登录';
+      else verdict = `retcode ${p.retcode}`;
+
+      if (val) val.textContent = verdict;
+      if (note) {
+        note.textContent = `· ${structural}${p.ok === false ? '；' + (p.message || '') : ''}`;
+      }
+      if (!quiet) {
+        toast(`诊断：${verdict}（${structural}）`, 4200);
+      }
+      return state.auth;
+    } finally {
+      state.probing = false;
+      if (btn) btn.disabled = false;
     }
-
-    const missing = AUTH_KEYS.filter((k) => info.keys.indexOf(k) < 0);
-    const structural = info.keys.length
-      ? `Cookie ${info.count} 项，${missing.length ? '缺 ' + missing.join('/') : '关键项齐全'}`
-      : '本地没有 Cookie';
-
-    state.auth = { keys: info.keys, count: info.count, probe: p };
-
-    let verdict;
-    if (!p.supported) verdict = '原生层不支持探针';
-    else if (p.ok === false) verdict = '探针未跑通';
-    else if (Number(p.retcode) === 0) verdict = '接口可读';
-    else if (Number(p.retcode) === -100) verdict = '接口判定未登录';
-    else verdict = `retcode ${p.retcode}`;
-
-    if (val) val.textContent = verdict;
-    if (note) {
-      const dot = info.keys.length ? '·' : '·';
-      note.textContent = `${dot} ${structural}${p.ok === false ? '；' + (p.message || '') : ''}`;
-    }
-    if (!quiet) {
-      toast(`诊断：${verdict}（${structural}）`, 4200);
-    }
-    return state.auth;
   }
 
   /* ---------------- 登录 ---------------- */
@@ -1402,28 +1463,48 @@
     }
     if (state.loggingIn) return false;
     state.loggingIn = true;
+    const btn = $('btnLogin');
+    if (btn) btn.disabled = true;
     try {
       const r = await B.auth.login(Library.LOGIN_PAGE);
       if (r.ok) {
-        Api.savedCookie = r.cookie || '';
+        const cookie = r.cookie || '';
+        if (!hasAuthCookie(cookie)) {
+          if (!auto) toast('登录尚未完成，请重新登录', 3000);
+          return false;
+        }
+        Api.savedCookie = cookie;
         state.loggedIn = true;
+        state.auth = null;
+        const val = $('authDiag');
+        if (val) val.textContent = '验证中…';
         refreshSettingsUI();
         $('uidText').textContent = '已连接米游社';
         toast('登录成功，正在验证接口…');
         closeSheet();
-        // 登录框关掉的那一刻，活动接口未必已经认这个会话，必须多轮探到通为止
-        syncWithRetry({ tries: 8 });
+        // 登录框关掉的那一刻，活动接口未必已经认这个会话，必须多轮探到通为止；
+        // 同步有结论后顺手刷新「接口校验」，用户不用再手动点诊断。
+        syncWithRetry({ tries: 8 }).then((res) => {
+          if (!state.loggedIn) return;
+          if (res && res.ok) markInterfaceReadable();
+          else runProbe(true, { rounds: 2 });
+        });
         return true;
       }
       if (r.reason === 'cancelled') {
         state.loginAutoOff = true;
         if (!auto) toast('已取消');
+      } else if (r.reason === 'busy') {
+        if (!auto) toast('登录页已经打开');
+      } else if (r.reason === 'no_cookie' || r.reason === 'not_ready') {
+        toast('还没有完成登录，请在登录页里完成账号验证', 3400);
       } else {
         toast('登录未完成：' + (r.message || r.reason || '未知原因'), 3200);
       }
       return false;
     } finally {
       state.loggingIn = false;
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1436,7 +1517,7 @@
   async function ensureLogin() {
     if (!B.isNative || state.loggedIn) return false;
     const c = await B.auth.peek();
-    if (c && c.length > 8) {
+    if (hasAuthCookie(c)) {
       Api.savedCookie = c;
       state.loggedIn = true;
       refreshSettingsUI();
@@ -1447,11 +1528,27 @@
   }
 
   async function doLogout() {
-    await B.auth.logout();
-    Api.savedCookie = '';
-    state.loggedIn = false;
-    refreshSettingsUI();
-    toast('已退出登录');
+    if (state.loggingOut) return;
+    state.loggingOut = true;
+    const btn = $('btnLogout');
+    if (btn) btn.disabled = true;
+    try {
+      await B.auth.logout();
+      Api.savedCookie = '';
+      state.loggedIn = false;
+      state.auth = null;
+      clearUnlockTimers();
+      refreshSettingsUI();
+      $('uidText').textContent = B.isNative ? '未登录' : '预览模式';
+      const val = $('authDiag');
+      if (val) val.textContent = '未检测';
+      const note = $('authDiagNote');
+      if (note) note.textContent = DIAG_HINT;
+      toast('已退出登录');
+    } finally {
+      state.loggingOut = false;
+      if (btn) btn.disabled = false;
+    }
   }
 
   /* ---------------- 绑定 ---------------- */
@@ -1703,7 +1800,7 @@
     // 登录态：把容器里的 Cookie 取出来，显式挂到接口请求上
     if (B.isNative) {
       const c = await B.auth.peek();
-      if (c && c.length > 8) {
+      if (hasAuthCookie(c)) {
         Api.savedCookie = c;
         state.loggedIn = true;
       }

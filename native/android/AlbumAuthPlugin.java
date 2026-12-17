@@ -53,15 +53,35 @@ public class AlbumAuthPlugin extends Plugin {
     private Dialog dialog;
     private WebView web;
     private PluginCall pending;
+    private String loginBaseline = "";
+    private boolean loginFinishing = false;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable pollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (pending == null || loginFinishing) return;
+            autoFinishIfLoggedIn();
+            ui.postDelayed(this, 800);
+        }
+    };
 
     private static final String HOME = "https://act.mihoyo.com/";
 
     @PluginMethod
     public void open(PluginCall call) {
         final String url = call.getString("url", HOME);
+        if (pending != null) {
+            JSObject busy = new JSObject();
+            busy.put("cookie", "");
+            busy.put("reason", "busy");
+            call.resolve(busy);
+            return;
+        }
         pending = call;
 
         getActivity().runOnUiThread(() -> {
+            loginBaseline = authSignature(currentPairs());
+            loginFinishing = false;
             if (dialog != null && dialog.isShowing()) {
                 dialog.dismiss();
             }
@@ -118,10 +138,11 @@ public class AlbumAuthPlugin extends Plugin {
                 @Override
                 public void onPageFinished(WebView view, String u) {
                     super.onPageFinished(view, u);
-                    // 登录成功后会跳回站点页面，此时 Cookie 里已带 ltuid，
-                    // 直接收尾，用户不需要再点「完成」
-                    new Handler(Looper.getMainLooper()).postDelayed(
-                            () -> autoFinishIfLoggedIn(), 450);
+                    // 登录成功后既可能跳转，也可能只走 XHR。这里除了页面完成时查一次，
+                    // 再挂一个 0.8 秒的轮询，直到检测到「本次新写入且关键项齐全」的凭据。
+                    ui.postDelayed(() -> autoFinishIfLoggedIn(), 450);
+                    ui.removeCallbacks(pollRunnable);
+                    ui.postDelayed(pollRunnable, 800);
                 }
             });
             web.setWebChromeClient(new WebChromeClient());
@@ -158,12 +179,23 @@ public class AlbumAuthPlugin extends Plugin {
 
     @PluginMethod
     public void clear(PluginCall call) {
-        try {
-            CookieManager.getInstance().removeAllCookies(null);
-            CookieManager.getInstance().flush();
-        } catch (Exception ignored) {
-        }
-        call.resolve();
+        getActivity().runOnUiThread(() -> {
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                // removeAllCookies 是异步的，等回调再 resolve：否则刚退出就点登录
+                // 会读回尚未删掉的旧 Cookie，看起来像退出登录没生效。
+                cm.removeAllCookies(value -> {
+                    try {
+                        cm.removeSessionCookies(null);
+                        cm.flush();
+                    } catch (Exception ignored) {
+                    }
+                    call.resolve();
+                });
+            } catch (Exception e) {
+                call.resolve();
+            }
+        });
     }
 
     /**
@@ -301,6 +333,9 @@ public class AlbumAuthPlugin extends Plugin {
     }
 
     private void cancelTapped() {
+        if (pending == null || loginFinishing) return;
+        loginFinishing = true;
+        ui.removeCallbacks(pollRunnable);
         closeDialog(() -> {
             if (pending != null) {
                 JSObject r = new JSObject();
@@ -309,30 +344,70 @@ public class AlbumAuthPlugin extends Plugin {
                 pending.resolve(r);
                 pending = null;
             }
+            loginFinishing = false;
         });
     }
 
     private void doneTapped() {
-        String cookie = currentCookie();
+        if (pending == null || loginFinishing) return;
+        LinkedHashMap<String, String> pairs = currentPairs();
+        if (!authReady(pairs)) {
+            // 凭据还没齐就点「完成」：留在当前页面继续验证，别关掉弹窗让用户重来
+            if (getActivity() != null) {
+                android.widget.Toast.makeText(getActivity(),
+                        "还没有完成登录，请先完成账号验证", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        loginFinishing = true;
+        ui.removeCallbacks(pollRunnable);
+        String cookie = join(pairs);
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
         closeDialog(() -> {
             if (pending != null) {
                 JSObject r = new JSObject();
                 r.put("cookie", cookie);
-                r.put("reason", cookie.isEmpty() ? "no_cookie" : "ok");
+                r.put("reason", "ok");
                 pending.resolve(r);
                 pending = null;
             }
+            loginFinishing = false;
         });
     }
 
-    /** 页面加载完成后检查登录 Cookie，已登录就自动回传并关闭弹窗 */
-    private void autoFinishIfLoggedIn() {
-        if (pending == null || dialog == null || web == null) return;
-        String c = currentCookie();
-        if (c == null || c.isEmpty()) return;
-        if (c.contains("ltuid") || c.contains("ltoken") || c.contains("account_id")) {
-            doneTapped();
+    /** 关键登录 Cookie 是否齐全：ltuid + ltoken + (ltmid 或 account_id) */
+    private boolean authReady(Map<String, String> m) {
+        boolean hasUid = nonEmpty(m.get("ltuid_v2")) || nonEmpty(m.get("ltuid"));
+        boolean hasToken = nonEmpty(m.get("ltoken_v2")) || nonEmpty(m.get("ltoken"));
+        boolean hasMid = nonEmpty(m.get("ltmid_v2")) || nonEmpty(m.get("ltmid"))
+                || nonEmpty(m.get("account_id")) || nonEmpty(m.get("account_id_v2"));
+        return hasUid && hasToken && hasMid;
+    }
+
+    private boolean nonEmpty(String s) {
+        return s != null && !s.isEmpty();
+    }
+
+    private String authSignature(Map<String, String> m) {
+        String[] keys = {"ltuid_v2", "ltuid", "ltoken_v2", "ltoken", "ltmid_v2", "ltmid",
+                "account_id", "account_id_v2", "cookie_token_v2", "cookie_token"};
+        StringBuilder sb = new StringBuilder();
+        for (String k : keys) {
+            sb.append(k).append('=').append(m.get(k) == null ? "" : m.get(k)).append('|');
         }
+        return sb.toString();
+    }
+
+    /** 页面加载完成/轮询时检查：只有本次登录新写入完整凭据才自动收尾 */
+    private void autoFinishIfLoggedIn() {
+        if (pending == null || dialog == null || web == null || loginFinishing) return;
+        LinkedHashMap<String, String> pairs = currentPairs();
+        if (!authReady(pairs)) return;
+        if (authSignature(pairs).equals(loginBaseline)) return;
+        doneTapped();
     }
 
     /**
@@ -381,7 +456,8 @@ public class AlbumAuthPlugin extends Plugin {
     }
 
     private void closeDialog(Runnable after) {
-        new Handler(Looper.getMainLooper()).post(() -> {
+        ui.removeCallbacks(pollRunnable);
+        ui.post(() -> {
             if (web != null) {
                 web.loadUrl("about:blank");
                 web.destroy();

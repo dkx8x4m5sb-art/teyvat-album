@@ -37,6 +37,10 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
     private var pendingCall: CAPPluginCall?
     private var loginNav: UINavigationController?
     private var loginWeb: WKWebView?
+    private var loginTimer: Timer?
+    /// 打开弹窗前 Cookie 的签名，用来区分「本次登录新写入」与「旧会话残留」
+    private var loginBaseline = ""
+    private var loginFinishing = false
 
     private let gold = UIColor(red: 0.86, green: 0.69, blue: 0.49, alpha: 1)
     private let ink = UIColor(red: 0.95, green: 0.90, blue: 0.84, alpha: 1)
@@ -54,62 +58,142 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
                 call.reject("no host view controller")
                 return
             }
+            // 已经有一个登录弹窗在跑时不要再叠一个：第二个弹窗会把 pendingCall
+            // 顶掉，前一个请求永远不 resolve，JS 侧的 loggingIn 也会一直卡住。
+            if self.pendingCall != nil || self.loginNav != nil {
+                call.resolve(["cookie": "", "reason": "busy"])
+                return
+            }
             self.pendingCall = call
+            // 先读一次基线再展示弹窗。已登录状态下再点「登录账号」时，
+            // 旧 Cookie 本身也满足登录条件，必须等这次登录真正改写了凭据才自动收尾。
+            self.readCookiePairs { pairs, _ in
+                DispatchQueue.main.async {
+                    self.presentLogin(url: url, root: root, baseline: self.authSignature(pairs))
+                }
+            }
+        }
+    }
 
-            let vc = UIViewController()
-            vc.view.backgroundColor = self.bgDark
-            vc.title = "米游社登录"
+    private func presentLogin(url: URL, root: UIViewController, baseline: String) {
+        loginBaseline = baseline
+        loginFinishing = false
 
-            let nav = UINavigationController(rootViewController: vc)
-            nav.modalPresentationStyle = .fullScreen
-            nav.navigationBar.barTintColor = self.bgDark
-            nav.navigationBar.isTranslucent = false
-            nav.navigationBar.tintColor = self.gold
-            nav.navigationBar.titleTextAttributes = [.foregroundColor: self.ink]
+        let vc = UIViewController()
+        vc.view.backgroundColor = bgDark
+        vc.title = "米游社登录"
 
-            let config = WKWebViewConfiguration()
-            config.allowsInlineMediaPlayback = true
-            let wv = WKWebView(frame: vc.view.bounds, configuration: config)
-            wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            wv.backgroundColor = self.bgDark
-            wv.isOpaque = false
-            wv.allowsBackForwardNavigationGestures = true
-            wv.customUserAgent =
-                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
-                "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-            wv.load(URLRequest(url: url))
-            wv.navigationDelegate = self
-            vc.view.addSubview(wv)
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .fullScreen
+        nav.navigationBar.barTintColor = bgDark
+        nav.navigationBar.isTranslucent = false
+        nav.navigationBar.tintColor = gold
+        nav.navigationBar.titleTextAttributes = [.foregroundColor: ink]
 
-            vc.navigationItem.leftBarButtonItem = UIBarButtonItem(
-                title: "取消", style: .plain, target: self, action: #selector(self.cancelTapped))
-            vc.navigationItem.rightBarButtonItem = UIBarButtonItem(
-                title: "完成", style: .done, target: self, action: #selector(self.doneTapped))
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        // 明确使用持久化容器：登录拿到的 Cookie 要在下次启动时仍然可用
+        config.websiteDataStore = .default()
+        let wv = WKWebView(frame: vc.view.bounds, configuration: config)
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        wv.backgroundColor = bgDark
+        wv.isOpaque = false
+        wv.allowsBackForwardNavigationGestures = true
+        wv.customUserAgent =
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
+            "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        wv.load(URLRequest(url: url))
+        wv.navigationDelegate = self
+        vc.view.addSubview(wv)
 
-            self.loginNav = nav
-            self.loginWeb = wv
-            root.present(nav, animated: true, completion: nil)
+        vc.navigationItem.leftBarButtonItem = UIBarButtonItem(
+            title: "取消", style: .plain, target: self, action: #selector(self.cancelTapped))
+        vc.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "完成", style: .done, target: self, action: #selector(self.doneTapped))
+
+        self.loginNav = nav
+        self.loginWeb = wv
+        root.present(nav, animated: true, completion: nil)
+
+        // 登录页是 SPA，验证码/短信通过后往往只走 XHR、不会再有新的页面导航，
+        // 单靠 didFinish 会永远等不到自动收尾。这里持续轮询 Cookie 容器，
+        // 直到检测到「本次新写入且关键项齐全」的凭据。
+        stopLoginTimer()
+        loginTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            self?.autoFinishIfLoggedIn()
+        }
+    }
+
+    /** 关键登录 Cookie 是否齐全：ltuid + ltoken + (ltmid 或 account_id) */
+    private func authReady(_ pairs: [(String, String)]) -> Bool {
+        var names = Set<String>()
+        for (k, v) in pairs where !v.isEmpty { names.insert(k) }
+        let hasUid = names.contains("ltuid_v2") || names.contains("ltuid")
+        let hasToken = names.contains("ltoken_v2") || names.contains("ltoken")
+        let hasMid = names.contains("ltmid_v2") || names.contains("ltmid") || names.contains("account_id") || names.contains("account_id_v2")
+        return hasUid && hasToken && hasMid
+    }
+
+    private func authSignature(_ pairs: [(String, String)]) -> String {
+        var map: [String: String] = [:]
+        for (k, v) in pairs { map[k] = v }
+        let keys = ["ltuid_v2", "ltuid", "ltoken_v2", "ltoken", "ltmid_v2", "ltmid",
+                    "account_id", "account_id_v2", "cookie_token_v2", "cookie_token"]
+        return keys.map { "\($0)=\(map[$0] ?? "")" }.joined(separator: "|")
+    }
+
+    private func stopLoginTimer() {
+        loginTimer?.invalidate()
+        loginTimer = nil
+    }
+
+    /// 登录完成后只收尾一次，避免轮询与 didFinish 同时触发两次 resolve
+    private func finishLogin(cookie: String, reason: String) {
+        guard !loginFinishing, pendingCall != nil else { return }
+        loginFinishing = true
+        stopLoginTimer()
+        closeLogin {
+            self.pendingCall?.resolve(["cookie": cookie, "reason": reason])
+            self.pendingCall = nil
+            self.loginFinishing = false
         }
     }
 
     @objc private func cancelTapped() {
+        guard !loginFinishing, pendingCall != nil else { return }
+        loginFinishing = true
+        stopLoginTimer()
         closeLogin {
             self.pendingCall?.resolve(["cookie": "", "reason": "cancelled"])
             self.pendingCall = nil
+            self.loginFinishing = false
         }
     }
 
     @objc private func doneTapped() {
-        readCookies { cookie in
-            self.closeLogin {
-                if cookie.isEmpty {
-                    self.pendingCall?.resolve(["cookie": "", "reason": "no_cookie"])
-                } else {
-                    self.pendingCall?.resolve(["cookie": cookie, "reason": "ok"])
+        guard !loginFinishing, pendingCall != nil else { return }
+        readCookiePairs { pairs, _ in
+            DispatchQueue.main.async {
+                guard self.pendingCall != nil, !self.loginFinishing else { return }
+                guard self.authReady(pairs) else {
+                    // 凭据还没齐就点「完成」：不要关掉弹窗让用户从头再来，
+                    // 留在当前页面等验证码/跳转完成即可。
+                    self.showNotReadyAlert()
+                    return
                 }
-                self.pendingCall = nil
+                self.finishLogin(cookie: self.join(pairs), reason: "ok")
             }
         }
+    }
+
+    private func showNotReadyAlert() {
+        guard let host = self.loginNav, host.presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: "还没有完成登录",
+            message: "请先在页面里完成米游社账号验证；登录成功后会自动返回，稍等几秒也可以再点「完成」。",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
+        (host.topViewController ?? host).present(alert, animated: true, completion: nil)
     }
 
     private func closeLogin(_ completion: @escaping () -> Void) {
@@ -122,18 +206,24 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
 
     // MARK: - 登录成功自动收尾
 
-    /// 登录成功后通行证会跳回站点页面，此时 Cookie 容器里已带 ltuid，
-    /// 直接回传并关闭弹窗，用户不用再点「完成」
-    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard pendingCall != nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self = self, self.pendingCall != nil else { return }
-            self.readCookies { cookie in
-                guard self.pendingCall != nil else { return }
-                if cookie.contains("ltuid") || cookie.contains("ltoken") || cookie.contains("account_id") {
-                    self.doneTapped()
-                }
+    /// 只在「本次登录写入了完整凭据」时自动关闭；旧 Cookie 残留不会误触发。
+    private func autoFinishIfLoggedIn() {
+        guard pendingCall != nil, !loginFinishing else { return }
+        readCookiePairs { pairs, _ in
+            DispatchQueue.main.async {
+                guard self.pendingCall != nil, !self.loginFinishing else { return }
+                guard self.authReady(pairs) else { return }
+                let sig = self.authSignature(pairs)
+                guard sig != self.loginBaseline else { return }
+                self.finishLogin(cookie: self.join(pairs), reason: "ok")
             }
+        }
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.loginWeb, pendingCall != nil, !loginFinishing else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.autoFinishIfLoggedIn()
         }
     }
 
@@ -150,12 +240,28 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
     }
 
     @objc func clear(_ call: CAPPluginCall) {
+        // CapacitorHttp（URLSession）与 WKWebView 各自维护一套 Cookie 容器：
+        // 只清 WK 侧的话，退出登录后接口请求仍可能带着旧会话，必须两边都清。
+        if let shared = HTTPCookieStorage.shared.cookies {
+            for c in shared where self.isMihoyo(c.domain) {
+                HTTPCookieStorage.shared.deleteCookie(c)
+            }
+        }
         let store = WKWebsiteDataStore.default()
         store.httpCookieStore.getAllCookies { cookies in
-            for c in cookies where self.isMihoyo(c.domain) {
-                store.httpCookieStore.delete(c)
+            let targets = cookies.filter { self.isMihoyo($0.domain) }
+            guard !targets.isEmpty else {
+                DispatchQueue.main.async { call.resolve() }
+                return
             }
-            DispatchQueue.main.async { call.resolve() }
+            // delete 是异步的：必须等每一项删完再回包，否则刚退出就点登录
+            // 会读回还没删掉的旧 Cookie，表现为「退不干净、要退好几次」。
+            let group = DispatchGroup()
+            for c in targets {
+                group.enter()
+                store.httpCookieStore.delete(c) { group.leave() }
+            }
+            group.notify(queue: .main) { call.resolve() }
         }
     }
 
@@ -216,6 +322,7 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
     private var probeWeb: WKWebView?
     private var probeCall: CAPPluginCall?
     private var probeDelegate: ProbeDelegate?
+    private var probeSeq = 0
 
     @objc func probe(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
@@ -224,7 +331,15 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
                 call.reject("no host view")
                 return
             }
+            // 上一次探针还没结束时不叠加新 WebView：并发探针会互相覆盖
+            // probeCall，前一个调用永远不回包（表现就是「诊断要点好几次」）。
+            if self.probeCall != nil || self.probeWeb != nil {
+                call.resolve(["ok": false, "message": "probe busy"])
+                return
+            }
             self.probeCall = call
+            self.probeSeq += 1
+            let seq = self.probeSeq
 
             let cfg = WKWebViewConfiguration()
             cfg.websiteDataStore = .default()
@@ -234,7 +349,7 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
 
             let dg = ProbeDelegate()
             dg.onFinish = { [weak self] in
-                guard let self = self else { return }
+                guard let self = self, self.probeSeq == seq else { return }
                 let js = """
                 (function(){
                   var x = new XMLHttpRequest();
@@ -253,6 +368,7 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
                 })();
                 """
                 wv.evaluateJavaScript(js) { result, error in
+                    guard self.probeSeq == seq else { return }
                     var payload: [String: Any] = [:]
                     if let error = error {
                         payload = ["ok": false, "message": error.localizedDescription]
@@ -276,16 +392,21 @@ public class AlbumAuthPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate 
             self.probeWeb = wv
             root.addSubview(wv)
 
-            let target = URL(string: "https://act.mihoyo.com/ys/event/e20261204album/index.html?game_biz=hk4e_cn")!
+            // 探针只需要 https://act.mihoyo.com 这个源，不需要把整张活动页
+            // （大量图片/脚本）加载完。以前等活动页 didFinish，资源慢时会拖到
+            // 20 秒超时被误判成「探针未跑通」。这里改成一个极小的同源文档，
+            // 几百毫秒就能发接口请求。
+            let target = URL(string: "https://act.mihoyo.com/robots.txt")!
             wv.load(URLRequest(url: target))
 
-            // 20 秒兜底，避免网络异常时调用永久挂起
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-                guard let self = self, self.probeCall != nil else { return }
+            // 15 秒兜底，避免网络异常时调用永久挂起
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                guard let self = self, self.probeSeq == seq, self.probeCall != nil else { return }
                 self.probeCall?.resolve(["ok": false, "message": "probe timeout"])
                 self.probeCall = nil
                 self.probeWeb?.removeFromSuperview()
                 self.probeWeb = nil
+                self.probeDelegate = nil
             }
         }
     }
