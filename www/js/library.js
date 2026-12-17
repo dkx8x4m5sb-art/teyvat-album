@@ -34,22 +34,26 @@
      * （封面是整本蓝底书封，第一页是角色立绘），混用会让书架张冠李戴。
      * 官方字段缺失时由 UI 读取随包内置的官方封面。
      */
-    decorate(books) {
-      return (books || []).map((b) => {
-        const pages = (b.pages || []).map((p) => {
-          const src = p.file ? B.fs.toSrc(p.file) : '';
+    async decorate(books) {
+      return Promise.all((books || []).map(async (b) => {
+        const pages = await Promise.all((b.pages || []).map(async (p) => {
+          let src = '';
+          if (p.file) {
+            if (typeof B.fs.resolveSrc === 'function') src = await B.fs.resolveSrc(p.file);
+            if (!src && typeof B.fs.toSrc === 'function') src = B.fs.toSrc(p.file) || '';
+          }
           return Object.assign({}, p, { src });
-        });
+        }));
         const cover = b.homeCover || b.cover || '';
         return Object.assign({}, b, { pages, cover });
-      });
+      }));
     },
 
     async load() {
       if (!B.isNative) {
         try {
           const raw = localStorage.getItem('ta:manifest');
-          return raw ? this.decorate(this.migrate(JSON.parse(raw)).books) : [];
+          return raw ? await this.decorate(this.migrate(JSON.parse(raw)).books) : [];
         } catch (e) {
           return [];
         }
@@ -58,7 +62,7 @@
       if (!b64) return [];
       try {
         const json = JSON.parse(decodeURIComponent(escape(atob(b64))));
-        return this.decorate(this.migrate(json).books || []);
+        return await this.decorate(this.migrate(json).books || []);
       } catch (e) {
         return [];
       }
@@ -178,7 +182,7 @@
       }
 
       await this.saveManifest(books);
-      return { books: this.decorate(books), updated, total };
+      return { books: await this.decorate(books), updated, total };
     },
 
     /** 导出若干页到「文件」应用 / 相册 */
@@ -200,7 +204,9 @@
         }
         paths.push(file);
       }
-      return { ok: paths.length > 0, paths, srcs: paths.map((f) => B.fs.toSrc(f)) };
+      const srcs = await Promise.all(paths.map((f) =>
+        (typeof B.fs.resolveSrc === 'function' ? B.fs.resolveSrc(f) : Promise.resolve(B.fs.toSrc(f)))));
+      return { ok: paths.length > 0, paths, srcs };
     },
 
     /** 整册导出 */

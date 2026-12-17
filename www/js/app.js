@@ -303,11 +303,15 @@
       }
       fig.style.opacity = '';
       img.onerror = () => {
-        if (p.url && img.src !== p.url) img.src = p.url;
+        const alt = absSrc(p.url || '');
+        if (!alt || img.getAttribute('src') === alt || img.dataset.fb === '1') return;
+        img.dataset.fb = '1';
+        img.src = alt;
       };
-      img.onload = () => { if (typeof rz !== 'undefined') rz.calibrate(); };
+      img.onload = () => { img.dataset.fb = ''; if (typeof rz !== 'undefined') rz.calibrate(); };
       const src = pageSrc(p);
       if (img.getAttribute('src') !== src) {
+        img.dataset.fb = '';
         if (!animate) img.style.animation = 'none';
         img.src = src;
         if (!animate) requestAnimationFrame(() => { img.style.animation = ''; });
@@ -494,19 +498,42 @@
     render() {
       const p = this.pages[this.i];
       const img = $('lbImg');
+      const hint = $('lbHint');
       img.classList.remove('is-loaded');
       if (!p) return;
       this.renderScale = 1;
       this.maxScale = 4;
-      img.onload = () => {
+      let loaded = false;
+      let triedFallback = false;
+      const done = () => {
+        if (loaded) return;
+        loaded = true;
         this.fit();
         this.apply();
         img.classList.add('is-loaded');
       };
+      img.onload = () => done();
       img.onerror = () => {
-        if (p.url && img.src !== pageSrc(p)) img.src = pageSrc(p);
+        // 本地缓存文件缺失/损坏时退回官方地址，只试一次，避免把同一坏地址写成死循环
+        const alt = absSrc(p.url || '');
+        if (!triedFallback && alt && img.getAttribute('src') !== alt) {
+          triedFallback = true;
+          img.src = alt;
+          return;
+        }
+        // 两条路都失败：给出提示，而不是留一块黑板
+        if (hint) hint.textContent = '图片加载失败，请检查网络或返回同步';
       };
-      img.src = pageSrc(p);
+      const src = pageSrc(p);
+      if (!src) {
+        if (hint) hint.textContent = '这一页没有可显示的图片';
+        triedFallback = true;
+      } else if (img.getAttribute('src') === src && img.complete && img.naturalWidth) {
+        // 同一地址重复打开时 WebKit 可能不再派发 load，按已加载直接收尾
+        done();
+      } else {
+        img.src = src;
+      }
       $('lbIndex').textContent = `${this.i + 1} / ${this.pages.length}`;
       $('lbPrev').disabled = this.i <= 0;
       $('lbNext').disabled = this.i >= this.pages.length - 1;

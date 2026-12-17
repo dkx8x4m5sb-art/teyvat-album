@@ -133,6 +133,7 @@
   const FS = () => plug('Filesystem');
   const DIR = () => (isNative && FS() ? 'DATA' : 'DOCUMENTS');
 
+  const srcCache = Object.create(null);
   const fs = {
     async ensureDir(dir) {
       if (!isNative || !FS()) return;
@@ -178,10 +179,42 @@
         await FS().rmdir({ path, directory: DIR(), recursive: true });
       } catch (e) { /* 忽略 */ }
     },
-    /** 本地路径 → 可直接放进 <img src> 的 URL */
+    /**
+     * 本地路径 → 可直接放进 <img src> 的 URL（异步）。
+     *
+     * Capacitor 6 的 convertFileSrc 只认以 /、file://、content:// 开头的绝对路径，
+     * 传 Filesystem 的相对路径（library/xxx/pages/xxx.png）会被原样返回；
+     * 再被 absUrl 当成站内相对地址拼到活动域名下，变成 404。
+     * 所以先用 Filesystem.getUri 取出带 DATA/DOCUMENTS 目录前缀的 file://
+     * 绝对地址，再交给 convertFileSrc 换成 WebView 本地服务地址。
+     */
+    async resolveSrc(path) {
+      const key = String(path || '');
+      if (!key) return '';
+      if (srcCache[key] !== undefined) return srcCache[key];
+      if (!isNative || !FS() || !Cap.convertFileSrc) return '';
+      let out = '';
+      try {
+        const r = await FS().getUri({ path: key, directory: DIR() });
+        const uri = (r && r.uri) || '';
+        if (uri) {
+          const u = String(Cap.convertFileSrc(uri) || '');
+          if (/^(capacitor|https?|file|content):/i.test(u)) out = u;
+        }
+      } catch (e) {
+        out = '';
+      }
+      // 转换失败不缓存：文件稍后补下载成功时还能再算
+      if (out) srcCache[key] = out;
+      return out;
+    },
+    /** 同步版本：只接受已经是绝对路径的输入（相对路径无法确定目录，返回空由调用方回退） */
     toSrc(path) {
       if (!isNative || !Cap.convertFileSrc) return '';
-      return Cap.convertFileSrc(path, DIR());
+      const p = String(path || '');
+      if (!/^(\/|file:\/\/|content:\/\/)/.test(p)) return '';
+      const out = String(Cap.convertFileSrc(p, DIR()) || '');
+      return /^(capacitor|https?|file|content):/i.test(out) ? out : '';
     },
     async usage() {
       if (!isNative || !FS()) return null;
