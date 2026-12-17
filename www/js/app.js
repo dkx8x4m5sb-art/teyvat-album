@@ -115,6 +115,7 @@
   function bookCard(b, i) {
     const el = document.createElement('div');
     el.className = 'book-item';
+    el.dataset.slug = b.slug || '';
     el.style.animationDelay = Math.min(i, 5) * 55 + 'ms';
     const title = b.title || '未命名';
     const cover = coverFor(b);
@@ -346,11 +347,18 @@
   }
 
   function closeBook() {
+    const last = state.book;
     document.body.classList.remove('is-reading');
     $('viewReader').classList.remove('is-active');
     $('viewShelf').classList.add('is-active');
     rz.reset();
     state.book = null;
+    // 刚读完的那卷，书架上的「读到 x/y」跟着更新（不整表重绘，免得闪一下）
+    if (last && last.slug) {
+      const item = document.querySelector(`.book-item[data-slug="${last.slug}"]`);
+      const meta = item && item.querySelector('.book-meta');
+      if (meta) meta.outerHTML = bookMeta(last, progressLabel(last));
+    }
     if (state.settings.musicEnabled) Music.play({});
     updateContinue();
   }
