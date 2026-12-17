@@ -282,6 +282,8 @@
     if (!b) return;
     const spread = isSpread();
     const pagesEl = $('pages');
+    // 每次重排页面（翻页、旋转、单双页切换）都按当前容器重算基准尺寸并复位缩放
+    if (typeof rz !== 'undefined') rz.reset();
     const imgL = $('pageL').querySelector('img');
     const imgR = $('pageR').querySelector('img');
 
@@ -949,53 +951,120 @@
 
   /* ---------------- 阅读器手势 ---------------- */
   /**
-   * 阅读页缩放。transform 只作用在 .pages 上，不碰外层布局，
-   * 因此翻页、页码、热区都不受影响。缩放上限 4 倍，够看清小字又不至于糊。
+   * 阅读页缩放。和查看器同一套思路：
+   * - 放大结束后把倍率烘焙进 .pages 的 width/height，图层按放大后的尺寸光栅化，
+   *   拖动只剩 translate3d，不会出现「拖的时候低清、停下才恢复清晰」；
+   * - 双指捏合过程中用临时 scale(rel) 补差，抬手立刻烘焙；
+   * - 缩放上限按原图 1:1 算，超过原图像素只是插值拉大。
    */
   const rz = {
     scale: 1, tx: 0, ty: 0, max: 4,
+    /** 已烘焙进 .pages 宽高的倍率 */
+    baked: 1,
+    /** 基准显示尺寸（readerZoom 内容区） */
+    baseW: 0, baseH: 0,
+    _zw: 0, _zh: 0,
     _rect: null,
+    _bakeTimer: null,
+
     apply() {
       const el = $('pages');
-      if (el) el.style.transform = `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})`;
+      if (!el || !this.baseW) return;
+      const W = this._zw || this.baseW;
+      const H = this._zh || this.baseH;
+      const s = this.scale;
+      const rel = s / (this.baked || 1);
+      const w = this.baseW * s;
+      const h = this.baseH * s;
+      const x = (W - w) / 2 + this.tx;
+      const y = (H - h) / 2 + this.ty;
+      el.style.transform = rel === 1
+        ? `translate3d(${x}px, ${y}px, 0)`
+        : `translate3d(${x}px, ${y}px, 0) scale(${rel})`;
     },
+
+    /** 当前的平移边界（显示尺寸超出可视区的部分） */
+    limit() {
+      const W = this._zw || this.baseW;
+      const H = this._zh || this.baseH;
+      return {
+        x: Math.max(0, (this.baseW * this.scale - W) / 2),
+        y: Math.max(0, (this.baseH * this.scale - H) / 2),
+      };
+    },
+
+    /** 把当前 scale 烘焙进 .pages 的布局宽高，图层按新尺寸重绘一次后保持清晰 */
+    bake() {
+      const el = $('pages');
+      if (!el || !this.baseW) return;
+      const s = this.scale;
+      if (Math.abs(s - (this.baked || 1)) < 1e-4) return;
+      const prev = el.style.transition;
+      el.style.transition = 'none';
+      this.baked = s;
+      el.style.width = (this.baseW * s) + 'px';
+      el.style.height = (this.baseH * s) + 'px';
+      this.apply();
+      void el.offsetWidth;
+      el.style.transition = prev || '';
+    },
+
+    scheduleBake() {
+      clearTimeout(this._bakeTimer);
+      this._bakeTimer = setTimeout(() => {
+        if (this.baked !== this.scale) this.bake();
+      }, 230);
+    },
+
     /** 手势中量一次就够，别每帧 getBoundingClientRect（会强制同步布局） */
     rect() {
       if (!this._rect) this._rect = $('readerBody').getBoundingClientRect();
       return this._rect;
     },
-    schedule() {
-      if (this._pending) return;
-      this._pending = true;
-      requestAnimationFrame(() => {
-        this._pending = false;
-        this.apply();
-      });
-    },
     /**
      * 把放大上限定在原图 1:1：
      * 布局宽度 × devicePixelRatio 就是这块区域实际占用的物理像素，
      * 超过它再放大只是把已有像素插值拉大，观感就是「糊」。
-     * 原图足够大时上限会自然变大，不影响正常阅读。
+     * 烘焙后 offsetWidth 已放大 baked 倍，换算回基准尺寸再算。
      */
     calibrate() {
       const imgs = [...document.querySelectorAll('#pages img')].filter((i) => i.naturalWidth && i.offsetWidth);
       if (!imgs.length) return;
       const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
+      const b = this.baked || 1;
       let m = 4;
       imgs.forEach((i) => {
-        m = Math.min(m, i.naturalWidth / (i.offsetWidth * dpr));
+        m = Math.min(m, i.naturalWidth / ((i.offsetWidth / b) * dpr));
       });
       this.max = clamp(Math.max(1, m), 1, 4);
       if (this.scale > this.max) {
         this.scale = this.max;
         if (this.scale <= 1.001) { this.scale = 1; this.tx = 0; this.ty = 0; }
         this.apply();
+        this.bake();
       }
     },
+    /** 以当前容器尺寸为基准复位（打开书、旋转、切换单双页、点「适应屏幕」） */
     reset() {
-      this.scale = 1; this.tx = 0; this.ty = 0;
+      const z = $('readerZoom');
+      const el = $('pages');
+      if (!z || !el) return;
+      clearTimeout(this._bakeTimer);
+      const zw = z.clientWidth;
+      const zh = z.clientHeight;
+      const bw = Math.max(1, zw - 20);   // reader-zoom 左右各留 10px
+      const bh = Math.max(1, zh);
+      this._zw = zw; this._zh = zh;
+      this.baseW = bw; this.baseH = bh;
+      this.scale = 1; this.baked = 1; this.tx = 0; this.ty = 0;
+      const prev = el.style.transition;
+      el.style.transition = 'none';
+      el.style.width = bw + 'px';
+      el.style.height = bh + 'px';
       this.apply();
+      void el.offsetWidth;
+      el.style.transition = prev || '';
+      this._rect = null;
     },
     zoomAt(next, mx, my) {
       next = clamp(next, 1, this.max);
@@ -1004,7 +1073,13 @@
       this.ty = my - (my - this.ty) * k;
       this.scale = next;
       if (next <= 1.001) { this.scale = 1; this.tx = 0; this.ty = 0; }
+      if (this.scale > 1) {
+        const m = this.limit();
+        this.tx = clamp(this.tx, -m.x, m.x);
+        this.ty = clamp(this.ty, -m.y, m.y);
+      }
       this.apply();
+      this.scheduleBake();
     },
   };
 
@@ -1024,11 +1099,9 @@
     };
 
     const settle = () => {
-      const r = rz.rect();
-      const mx = Math.max(0, (r.width * (rz.scale - 1)) / 2);
-      const my = Math.max(0, (r.height * (rz.scale - 1)) / 2);
-      rz.tx = clamp(rz.tx, -mx, mx);
-      rz.ty = clamp(rz.ty, -my, my);
+      const m = rz.limit();
+      rz.tx = clamp(rz.tx, -m.x, m.x);
+      rz.ty = clamp(rz.ty, -m.y, m.y);
       rz.apply();
     };
 
@@ -1045,6 +1118,11 @@
 
     body.addEventListener('touchstart', (e) => {
       rz._rect = null;
+      clearTimeout(rz._bakeTimer);
+      // 上一个缩放动画还没烘焙就先瞬时落到终值，手势中途不再切布局尺寸
+      if (rz.baked !== rz.scale) rz.bake();
+      const pagesEl = $('pages');
+      if (pagesEl) pagesEl.style.transition = 'none';
       if (e.touches.length === 2) {
         clearHold();
         clearTimeout(tapTimer);
@@ -1055,7 +1133,6 @@
         anchor = { x: (ra.x + rb.x) / 2, y: (ra.y + rb.y) / 2 };
         baseAx = rz.tx; baseAy = rz.ty;
         mode = 2; moved = true;
-        $('pages').classList.add('is-gesture');
         if (e.cancelable) e.preventDefault();
         return;
       }
@@ -1086,8 +1163,14 @@
         rz.scale = next;
         rz.tx = mid.x - (anchor.x - baseAx) * k;
         rz.ty = mid.y - (anchor.y - baseAy) * k;
-        if (next <= 1.001) { rz.scale = 1; rz.tx = 0; rz.ty = 0; }
-        rz.schedule();
+        if (next <= 1.001) {
+          rz.scale = 1; rz.tx = 0; rz.ty = 0;
+        } else {
+          const m = rz.limit();
+          rz.tx = clamp(rz.tx, -m.x, m.x);
+          rz.ty = clamp(rz.ty, -m.y, m.y);
+        }
+        rz.apply();
         if (e.cancelable) e.preventDefault();
         return;
       }
@@ -1096,9 +1179,10 @@
         const dx = p.x - sx, dy = p.y - sy;
         if (!moved && Math.abs(dx) + Math.abs(dy) > 6) { moved = true; clearHold(); }
         if (rz.scale > 1) {
-          rz.tx = baseTx + dx;
-          rz.ty = baseTy + dy;
-          rz.schedule();
+          const m = rz.limit();
+          rz.tx = clamp(baseTx + dx, -m.x, m.x);
+          rz.ty = clamp(baseTy + dy, -m.y, m.y);
+          rz.apply();
           if (e.cancelable) e.preventDefault();
         }
       }
@@ -1106,25 +1190,26 @@
 
     const up = (e) => {
       clearHold();
+      const pagesEl = $('pages');
+      const restoreTrans = () => { if (e.touches.length === 0 && pagesEl) pagesEl.style.transition = ''; };
       if (mode === 2) {
         if (e.touches.length < 2) {
-          if (rz.scale > 1.02) {
+          settle();
+          rz.bake();
+          if (rz.scale > 1.02 && e.touches.length === 1) {
+            // 还有一根手指在屏上：保持无过渡，接着拖动不会被 .2s 过渡拖出迟滞
             mode = 1;
-            const t = e.touches[0];
-            if (t) {
-              const p = rel(t);
-              sx = p.x; sy = p.y; baseTx = rz.tx; baseTy = rz.ty;
-            }
+            const p = rel(e.touches[0]);
+            sx = p.x; sy = p.y; baseTx = rz.tx; baseTy = rz.ty;
           } else {
-            rz.reset();
+            if (rz.scale <= 1.02) rz.reset();
             mode = 0;
+            restoreTrans();
           }
         }
-        settle();
-        $('pages').classList.remove('is-gesture');
         return;
       }
-      if (mode !== 1) return;
+      if (mode !== 1) { restoreTrans(); return; }
 
       const t = e.changedTouches[0];
       // 把坐标先落成数字：WKWebView 里 Touch 对象出了回调就可能读不到 clientX，
@@ -1137,19 +1222,21 @@
       const dy = py - sy;
       mode = 0;
 
-      // 已放大：拖动后不触发翻页/点开
+      // 已放大：拖动后不触发翻页/点开，抬手把倍率烘焙进布局尺寸
       if (rz.scale > 1.02) {
         settle();
-        // 拖到边缘外再松手，回弹
+        rz.bake();
+        restoreTrans();
         return;
       }
 
       if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy) * 1.3) {
         clearTimeout(tapTimer);
         step(dx < 0 ? 1 : -1);
+        restoreTrans();
         return;
       }
-      if (moved) return;
+      if (moved) { restoreTrans(); return; }
 
       // 单击：延时，给双击留出判定窗口
       const now = Date.now();
@@ -1157,11 +1244,13 @@
         lastTap = 0;
         clearTimeout(tapTimer);
         const p = rel(t);
+        restoreTrans();
         rz.zoomAt(2.4, p.x, p.y);
         return;
       }
       lastTap = now;
       clearTimeout(tapTimer);
+      restoreTrans();
       tapTimer = setTimeout(() => {
         const r2 = rz.rect();
         const x = cx - r2.left;
@@ -1936,5 +2025,5 @@
   document.addEventListener('DOMContentLoaded', boot);
 
   // 供调试 / 测试使用
-  window.__app = { state, goPage, openBook, closeBook, lb, doSync, applyTheme, renderShelf, applySafeArea };
+  window.__app = { state, goPage, openBook, closeBook, lb, rz, doSync, applyTheme, renderShelf, applySafeArea };
 })();
