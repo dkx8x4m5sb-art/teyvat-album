@@ -102,9 +102,19 @@
     return (c && !pageUrls.has(c)) ? c : '';
   }
 
+  /** 卷册标签：卷号 · 页数 · 已读进度（读过的卷才显示进度） */
+  function bookMeta(b, extra) {
+    const total = b.pageCount || (b.pages && b.pages.length) || 0;
+    const cn = { 1: '壹', 2: '贰', 3: '叁', 4: '肆' }[Number(b.id)] || '';
+    const vol = `卷 ${b.volume || cn || ''}`.trim();
+    const parts = [`<b>${vol}</b>`, '<i></i>', `<span>${total} 页</span>`];
+    if (extra) parts.push('<i></i>', `<em>${extra}</em>`);
+    return `<div class="book-meta">${parts.join('')}</div>`;
+  }
+
   function bookCard(b, i) {
-    const el = document.createElement('article');
-    el.className = 'book';
+    const el = document.createElement('div');
+    el.className = 'book-item';
     el.style.animationDelay = Math.min(i, 5) * 55 + 'ms';
     const title = b.title || '未命名';
     const cover = coverFor(b);
@@ -112,12 +122,16 @@
     // 封面就是官方那张整本封面，不叠画框、不叠纸面——
     // 书脊只负责给书架上一本书的"厚度"，其余交给封面本身。
     el.innerHTML = `
-      <div class="spine"><b>${title}</b></div>
-      <div class="face">
-        ${cover
-          ? `<img class="cover" src="${cover}" alt="${title}" decoding="async">`
-          : '<span class="cover-ph"></span>'}
-      </div>`;
+      <article class="book" role="button" aria-label="${title}">
+        <div class="spine"><b>${title}</b></div>
+        <div class="face">
+          ${cover
+            ? `<img class="cover" src="${cover}" alt="${title}" decoding="async">`
+            : '<span class="cover-ph"></span>'}
+        </div>
+      </article>
+      ${bookMeta(b, progressLabel(b))}`;
+    const book = el.querySelector('.book');
     const img = el.querySelector('img.cover');
     if (img) {
       // 接口给了地址但取不到（CDN 换域名 / 防盗链）：退回随包封面，别留破图
@@ -129,22 +143,40 @@
         img.classList.add('is-broken');
       });
     }
-    el.addEventListener('click', () => openBook(b));
+    book.addEventListener('click', () => openBook(b));
     return el;
+  }
+
+  /** 已读进度文案，未读过返回空串 */
+  function progressLabel(b) {
+    try {
+      const p = JSON.parse(localStorage.getItem('progress') || 'null');
+      if (!p || !b || p.slug !== b.slug) return '';
+      const total = b.pageCount || (b.pages && b.pages.length) || 0;
+      if (!total) return '';
+      const at = Math.min(total, (Number(p.page) || 0) + 1);
+      return at >= total ? '已读完' : `读到 ${at}/${total}`;
+    } catch (e) {
+      return '';
+    }
   }
 
   /** 官方锁定封面（book-cover-locked.png）做的未开放卷册卡 */
   function lockedCard(text, note, i) {
-    const el = document.createElement('article');
-    el.className = 'book locked';
-    el.style.animationDelay = ((i || 0) * 80) + 'ms';
+    const el = document.createElement('div');
+    el.className = 'book-item';
+    el.style.animationDelay = ((i || 0) * 55) + 'ms';
     el.innerHTML = `
-      <div class="spine"><b>未开放</b></div>
-      <div class="face">
-        <img class="cover" src="assets/book-cover-locked.png" alt="未开放" decoding="async">
-        ${note ? `<span class="lock-note">${note}</span>` : ''}
-      </div>`;
-    el.addEventListener('click', () => toast('这一卷官方还没开放，先看看已上架的卷册吧', 2600));
+      <article class="book locked" role="button" aria-label="${text}">
+        <div class="spine"><b>未开放</b></div>
+        <div class="face">
+          <img class="cover" src="assets/book-cover-locked.png" alt="未开放" decoding="async">
+          ${note ? `<span class="lock-note">${note}</span>` : ''}
+        </div>
+      </article>
+      <div class="book-meta"><b>${text}</b><i></i><span>待开放</span></div>`;
+    el.querySelector('.book').addEventListener('click', () =>
+      toast('这一卷官方还没开放，先看看已上架的卷册吧', 2600));
     return el;
   }
 
@@ -1054,8 +1086,21 @@
     }, { passive: false });
   }
 
+  /* ---------------- 菜单抽屉 ---------------- */
+  function openMenu() {
+    $('menu').classList.add('is-open');
+    $('menuMask').classList.add('is-open');
+  }
+  function closeMenu() {
+    const m = $('menu');
+    if (!m) return;
+    m.classList.remove('is-open');
+    $('menuMask').classList.remove('is-open');
+  }
+
   /* ---------------- 设置面板 ---------------- */
   function openSheet() {
+    closeMenu();
     state.settingsOpen = true;
     $('sheet').classList.add('is-open');
     $('sheetMask').classList.add('is-open');
@@ -1069,8 +1114,14 @@
 
   function refreshSettingsUI() {
     $('acctState').textContent = state.loggedIn ? '已登录' : '未登录';
+    const acctDot = document.querySelector('.menu-status');
+    if (acctDot) acctDot.classList.toggle('is-on', !!state.loggedIn);
     $('qualityState').textContent = { standard: '标准', high: '高', lossless: '无损' }[state.settings.quality] || '无损';
     $('orientState').textContent = state.settings.orientation === 'auto' ? '自动旋转' : '竖屏优先';
+    const tState = $('themeState');
+    if (tState) {
+      tState.textContent = { auto: '跟随时间', dawn: '黎明', day: '白昼', dusk: '黄昏', night: '夜晚' }[state.themeMode] || '跟随时间';
+    }
     $('swMusic').checked = state.settings.musicEnabled;
     $('swAutoSync').checked = state.settings.autoSync;
     $('swImages').checked = state.settings.downloadImages;
@@ -1410,10 +1461,21 @@
     // 顶栏
     on($('btnSync'), 'click', () => (state.loggedIn ? syncWithRetry({ tries: 6 }) : doSync()));
     on($('btnSyncHero'), 'click', () => doSync());
-    on($('btnSettings'), 'click', openSheet);
+    on($('btnMenu'), 'click', openMenu);
+    on($('btnMenuClose'), 'click', closeMenu);
+    on($('menuMask'), 'click', closeMenu);
+    on($('btnSettings'), 'click', () => {
+      closeMenu();
+      // 等抽屉滑出再推设置页，两段转场不叠在一起
+      setTimeout(openSheet, 180);
+    });
     on($('btnCloseSheet'), 'click', closeSheet);
     on($('sheetMask'), 'click', closeSheet);
     on($('btnOpenWeb'), 'click', () => B.openExternal(Library.EVENT_PAGE));
+    on($('btnOpenWeb2'), 'click', () => {
+      closeMenu();
+      B.openExternal(Library.EVENT_PAGE);
+    });
 
     // 右侧圆钮
     on($('btnContinue'), 'click', () => {
@@ -1422,19 +1484,22 @@
       if (b) openBook(b, p && p.slug === b.slug ? p.page : 0);
       else toast('书架还是空的，先点右上角同步', 2400);
     });
-    on($('btnHelp'), 'click', () =>
-      toast('第一步：设置里登录米游社。第二步：回书架点右上角同步。第三步：点书卡开始阅读。', 5200));
+    on($('btnHelp'), 'click', () => {
+      closeMenu();
+      setTimeout(() => toast('① 菜单 → 设置 → 登录米游社　② 回书架点右上角同步　③ 点书卡阅读，长按图片可保存或打包', 6400), 160);
+    });
     on($('btnMusic'), 'click', () => {
       if (Music.playing) { Music.pause(); toast('音乐已暂停', 1600); }
       else { Music.resume(); toast('音乐已恢复', 1600); }
       $('btnMusic').classList.toggle('is-off', !Music.playing);
     });
     on($('btnAbout'), 'click', () => {
-      openSheet();
+      closeMenu();
       setTimeout(() => {
+        openSheet();
         const body = document.querySelector('.sheet-body');
         if (body) body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' });
-      }, 420);
+      }, 220);
     });
     on($('btnSoundNow'), 'click', () => {
       const name = Music.trackName || '未播放';

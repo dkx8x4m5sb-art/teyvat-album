@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
-<meta name="theme-color" content="#2a1517">
+<meta name="theme-color" content="#160c0d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>果壳里的提瓦特</title>
@@ -14,14 +14,14 @@
 <!-- ================= 启动页 ================= -->
 <div class="boot" id="boot">
   <div class="boot-bg"></div>
-  <div class="boot-card">
-    <img class="boot-top" src="assets/crest.png" alt="">
-    <div class="boot-title">果壳里的提瓦特</div>
-    <div class="boot-sub">TRAVELER · TEYVAT MEMORIAL ALBUM</div>
+  <div class="boot-inner">
+    <img class="boot-crest" src="assets/crest.png" alt="">
+    <h1 class="boot-title">果壳里的提瓦特</h1>
+    <p class="boot-sub">TRAVELER · TEYVAT MEMORIAL ALBUM</p>
     <div class="boot-bar"><i id="bootBar"></i></div>
-    <div class="boot-hint" id="bootHint">正在准备书页…</div>
+    <p class="boot-hint" id="bootHint">正在准备书页…</p>
   </div>
-  <div class="boot-foot">粉丝自制 · 非官方 · 素材版权归米哈游所有</div>
+  <p class="boot-foot">粉丝自制 · 非官方 · 素材版权归米哈游所有</p>
 </div>
 
 <div class="app" id="app">
@@ -32,9 +32,14 @@
       <span>继续阅读</span>
     </button>
     <div class="topbar-right">
-      <span class="uid" id="uidText">未登录</span>
       <button class="ring" id="btnSync" aria-label="同步">
         <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.35-5.65M20 4.5V10h-5.5"/></svg>
+      </button>
+      <button class="ring" id="btnMusic" aria-label="音乐">
+        <svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.6" cy="18" r="2.2"/><circle cx="16.6" cy="16" r="2.2"/></svg>
+      </button>
+      <button class="ring" id="btnMenu" aria-label="菜单">
+        <svg viewBox="0 0 24 24"><path d="M4.5 7.5h15M4.5 12h15M4.5 16.5h10"/></svg>
       </button>
     </div>
     <div class="sync-line" id="syncLine"></div>
@@ -49,33 +54,16 @@
 
       <div class="shelf-inner">
         <div class="shelf-head">
-          <div class="shelf-titles">
-            <p class="shelf-kicker">果壳里的提瓦特</p>
+          <p class="shelf-kicker">果壳里的提瓦特</p>
+          <div class="shelf-title-row">
             <h2>纪念册</h2>
             <p class="shelf-meta"><span id="bookCount">0</span> 卷 · <span id="syncState">等待同步</span></p>
           </div>
-          <div class="shelf-tools"></div>
         </div>
 
         <div class="shelf-list" id="shelfGrid"></div>
 
-        <div class="shelf-note" id="shelfNote">— 下滑查看更多卷册 —</div>
-      </div>
-
-      <!-- 右侧竖排圆钮 -->
-      <div class="dock" id="dock">
-        <button class="ring" id="btnSettings" aria-label="设置">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.6v2.4M12 18v2.4M3.6 12h2.4M18 12h2.4M6.1 6.1l1.7 1.7M16.2 16.2l1.7 1.7M17.9 6.1l-1.7 1.7M7.8 16.2l-1.7 1.7"/></svg>
-        </button>
-        <button class="ring" id="btnHelp" aria-label="说明">
-          <svg viewBox="0 0 24 24"><path d="M9.2 9a2.9 2.9 0 1 1 3.9 2.7c-.7.3-1.1 1-1.1 1.8v.6"/><circle cx="12" cy="17.4" r=".9" fill="currentColor" stroke="none"/></svg>
-        </button>
-        <button class="ring" id="btnMusic" aria-label="音乐">
-          <svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.6" cy="18" r="2.4"/><circle cx="16.6" cy="16" r="2.4"/></svg>
-        </button>
-        <button class="ring crest" id="btnAbout" aria-label="关于">
-          <img src="assets/crest.png" alt="">
-        </button>
+        <div class="shelf-note" id="shelfNote">— 下滑查看全部卷册 —</div>
       </div>
     </section>
 
@@ -83,29 +71,23 @@
     <section class="view view-reader" id="viewReader">
       <div class="reader-bg"></div>
 
-      <div class="reader-top">
+      <header class="reader-top">
         <button class="ring sm" id="btnBack" aria-label="返回">
-          <svg viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></svg>
+          <svg viewBox="0 0 24 24"><path d="M14.5 5 8 12l6.5 7"/></svg>
         </button>
         <div class="reader-title">
           <b id="readerName">—</b>
           <i id="readerMeta">—</i>
         </div>
         <div class="reader-actions">
-          <button class="ring sm" id="btnFit" aria-label="适应屏幕">
-            <svg viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15"/></svg>
-          </button>
           <button class="ring sm" id="btnExport" aria-label="保存本页">
             <svg viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5M4.5 19.5h15"/></svg>
           </button>
           <button class="ring sm" id="btnArchive" aria-label="打包整册">
             <svg viewBox="0 0 24 24"><path d="M4.5 6.5h15v12h-15z"/><path d="M4.5 10.5h15"/><path d="M10.5 6.5v4M13.5 10.5v4"/></svg>
           </button>
-          <button class="ring sm" id="btnLayout" aria-label="单双页">
-            <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="7" height="15" rx=".6"/><rect x="13.5" y="4.5" width="7" height="15" rx=".6"/></svg>
-          </button>
         </div>
-      </div>
+      </header>
 
       <div class="reader-body" id="readerBody">
         <button class="edge edge-l" id="btnPrev" aria-label="上一页">
@@ -122,18 +104,63 @@
         </button>
       </div>
 
-      <div class="reader-foot">
-        <span class="pg-label" id="pageLabel">第 1 页</span>
-        <input class="slider" id="pageSlider" type="range" min="0" max="0" value="0">
-        <span class="pg-total" id="pageTotal">共 0 页</span>
-      </div>
+      <footer class="reader-foot">
+        <button class="ring sm" id="btnFit" aria-label="适应屏幕">
+          <svg viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15"/></svg>
+        </button>
+        <div class="reader-progress">
+          <span class="pg-label" id="pageLabel">第 1 页</span>
+          <input class="slider" id="pageSlider" type="range" min="0" max="0" value="0">
+          <span class="pg-total" id="pageTotal">共 0 页</span>
+        </div>
+        <button class="ring sm" id="btnLayout" aria-label="单双页">
+          <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="7" height="15" rx=".6"/><rect x="13.5" y="4.5" width="7" height="15" rx=".6"/></svg>
+        </button>
+      </footer>
     </section>
   </main>
 </div>
 
+<!-- ================= 菜单抽屉 ================= -->
+<div class="menu-mask" id="menuMask"></div>
+<aside class="menu" id="menu" role="dialog" aria-label="菜单">
+  <header class="menu-head">
+    <p class="menu-kicker">果壳里的提瓦特</p>
+    <h3>目录</h3>
+    <button class="ring sm" id="btnMenuClose" aria-label="关闭菜单">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </header>
+  <nav class="menu-list">
+    <button class="menu-item" id="btnSettings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.8v2.2M12 18v2.2M3.8 12H6M18 12h2.2M6.2 6.2l1.6 1.6M16.2 16.2l1.6 1.6M17.8 6.2l-1.6 1.6M7.8 16.2l-1.6 1.6"/></svg>
+      <b>设置</b><span>账号 · 外观 · 音乐 · 资源</span>
+    </button>
+    <button class="menu-item" id="btnHelp">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.2 2.4c-.6.3-.8.8-.8 1.4v.4"/><circle cx="12" cy="16.6" r=".8" fill="currentColor" stroke="none"/></svg>
+      <b>使用说明</b><span>登录、同步与保存</span>
+    </button>
+    <button class="menu-item" id="btnAbout">
+      <svg viewBox="0 0 24 24"><path d="M12 3.5 4.5 7v5c0 4.2 3 7.3 7.5 8.5 4.5-1.2 7.5-4.3 7.5-8.5V7L12 3.5Z"/><path d="M12 8v4.5"/><circle cx="12" cy="15.6" r=".8" fill="currentColor" stroke="none"/></svg>
+      <b>关于</b><span>版本与版权声明</span>
+    </button>
+    <button class="menu-item" id="btnOpenWeb2">
+      <svg viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v4.5H5.5V7H10"/></svg>
+      <b>官方活动页</b><span>在浏览器中打开</span>
+    </button>
+  </nav>
+  <div class="menu-status">
+    <i></i><span id="uidText">未登录</span>
+  </div>
+  <p class="menu-foot">粉丝自制 · 非官方 · v<span id="menuVer">0.7.0</span></p>
+</aside>
+
 <!-- ================= 图片查看器 ================= -->
 <div class="lightbox" id="lightbox" aria-hidden="true">
-  <div class="lb-top">
+  <header class="lb-top">
+    <button class="ring sm" id="lbClose" aria-label="关闭">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
     <span class="lb-index" id="lbIndex">1 / 1</span>
     <div class="lb-actions">
       <button class="ring sm" id="lbZoomOut" aria-label="缩小">
@@ -145,15 +172,12 @@
       <button class="ring sm" id="lbSave" aria-label="保存">
         <svg viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5M4.5 19.5h15"/></svg>
       </button>
-      <button class="ring sm" id="lbClose" aria-label="关闭">
-        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
-      </button>
     </div>
-  </div>
+  </header>
   <div class="lb-stage" id="lbStage"><img id="lbImg" alt=""></div>
   <div class="lb-hint" id="lbHint">双指捏合缩放 · 双击放大</div>
-  <button class="edge edge-l" id="lbPrev" aria-label="上一张"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
-  <button class="edge edge-r" id="lbNext" aria-label="下一张"><svg viewBox="0 0 24 24"><path d="M9 4l8 8-8 8"/></svg></button>
+  <button class="lb-edge l" id="lbPrev" aria-label="上一张"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
+  <button class="lb-edge r" id="lbNext" aria-label="下一张"><svg viewBox="0 0 24 24"><path d="M9 4l8 8-8 8"/></svg></button>
   <div class="lb-zoomtag" id="lbZoomTag">100%</div>
 </div>
 
@@ -182,106 +206,109 @@
 
 <!-- ================= 设置 ================= -->
 <div class="sheet-mask" id="sheetMask"></div>
-<aside class="sheet" id="sheet">
-  <div class="sheet-paper">
-    <div class="sheet-head">
-      <h3>设 置</h3>
-      <button class="ring sm" id="btnCloseSheet" aria-label="关闭">
-        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
-      </button>
-    </div>
-    <div class="sheet-body">
+<aside class="sheet" id="sheet" role="dialog" aria-label="设置">
+  <header class="sheet-head">
+    <button class="ring sm" id="btnCloseSheet" aria-label="返回">
+      <svg viewBox="0 0 24 24"><path d="M14.5 5 8 12l6.5 7"/></svg>
+    </button>
+    <h3>设置</h3>
+    <span class="sheet-head-pad"></span>
+  </header>
+  <div class="sheet-body">
 
-      <div class="sect">
-        <div class="sect-title">账号</div>
-        <div class="row">
-          <span class="row-k">米游社</span>
-          <span class="row-v" id="acctState">未登录</span>
-        </div>
-        <div class="row-btns">
-          <button class="btn main" id="btnLogin">登录账号</button>
-          <button class="btn line" id="btnLogout">退出</button>
-        </div>
-        <div class="row">
-          <span class="row-k">接口校验</span>
-          <span class="row-v" id="authDiag">未检测</span>
-        </div>
-        <button class="btn line diag-btn" id="btnDiag">诊断登录状态</button>
-        <p class="hint" id="authDiagNote">登录在米游社官方页面完成，凭据不经过本应用，只在本地保存会话 Cookie。</p>
+    <section class="sect">
+      <div class="sect-title">账号</div>
+      <div class="row">
+        <span class="row-k">米游社</span>
+        <span class="row-v" id="acctState">未登录</span>
       </div>
+      <div class="row-btns">
+        <button class="btn main" id="btnLogin">登录账号</button>
+        <button class="btn line" id="btnLogout">退出登录</button>
+      </div>
+      <div class="row">
+        <span class="row-k">接口校验</span>
+        <span class="row-v" id="authDiag">未检测</span>
+      </div>
+      <button class="btn line diag-btn" id="btnDiag">诊断登录状态</button>
+      <p class="hint" id="authDiagNote">登录在米游社官方页面完成，凭据不经过本应用，只在本地保存会话 Cookie。</p>
+    </section>
 
-      <div class="sect">
-        <div class="sect-title">外观</div>
-        <div class="seg" id="segTheme">
-          <button data-theme="auto" class="is-on">跟随时间</button>
-          <button data-theme="dawn">黎明</button>
-          <button data-theme="day">白昼</button>
-          <button data-theme="dusk">黄昏</button>
-          <button data-theme="night">夜晚</button>
-        </div>
-        <div class="row">
-          <span class="row-k">屏幕方向</span>
-          <span class="row-v" id="orientState">竖屏优先</span>
-        </div>
-        <div class="seg" id="segOrient">
-          <button data-o="portrait" class="is-on">竖屏</button>
-          <button data-o="auto">自动旋转</button>
-        </div>
+    <section class="sect">
+      <div class="sect-title">外观</div>
+      <div class="row">
+        <span class="row-k">主题</span>
+        <span class="row-v" id="themeState">跟随时间</span>
       </div>
+      <div class="seg" id="segTheme">
+        <button data-theme="auto" class="is-on">跟随</button>
+        <button data-theme="dawn">黎明</button>
+        <button data-theme="day">白昼</button>
+        <button data-theme="dusk">黄昏</button>
+        <button data-theme="night">夜晚</button>
+      </div>
+      <div class="row">
+        <span class="row-k">屏幕方向</span>
+        <span class="row-v" id="orientState">竖屏优先</span>
+      </div>
+      <div class="seg" id="segOrient">
+        <button data-o="portrait" class="is-on">竖屏</button>
+        <button data-o="auto">自动旋转</button>
+      </div>
+    </section>
 
-      <div class="sect">
-        <div class="sect-title">音乐</div>
-        <div class="row">
-          <span class="row-k">背景音乐</span>
-          <label class="switch"><input type="checkbox" id="swMusic" checked><i></i></label>
-        </div>
-        <div class="row">
-          <span class="row-k">音质</span>
-          <span class="row-v" id="qualityState">无损</span>
-        </div>
-        <div class="seg" id="segQuality">
-          <button data-q="standard">标准</button>
-          <button data-q="high">高</button>
-          <button data-q="lossless" class="is-on">无损</button>
-        </div>
-        <div class="row">
-          <span class="row-k">音量</span>
-          <input class="slider slider-sm" id="volume" type="range" min="0" max="100" value="45">
-        </div>
-        <div class="row-btns">
-          <button class="btn line" id="btnMusicOfficial">官方原声</button>
-          <button class="btn line" id="btnSoundNow">正在播放</button>
-        </div>
-        <p class="hint">启动播放官方活动页原声《Eternal Anamnesis》，阅读时优先切到该卷自带的配乐。</p>
+    <section class="sect">
+      <div class="sect-title">音乐</div>
+      <div class="row">
+        <span class="row-k">背景音乐</span>
+        <label class="switch"><input type="checkbox" id="swMusic" checked><i></i></label>
       </div>
+      <div class="row">
+        <span class="row-k">音质</span>
+        <span class="row-v" id="qualityState">无损</span>
+      </div>
+      <div class="seg" id="segQuality">
+        <button data-q="standard">标准</button>
+        <button data-q="high">高</button>
+        <button data-q="lossless" class="is-on">无损</button>
+      </div>
+      <div class="row">
+        <span class="row-k">音量</span>
+        <input class="slider slider-sm" id="volume" type="range" min="0" max="100" value="45">
+      </div>
+      <div class="row-btns">
+        <button class="btn line" id="btnMusicOfficial">官方原声</button>
+        <button class="btn line" id="btnSoundNow">正在播放</button>
+      </div>
+      <p class="hint">启动播放官方活动页原声《Eternal Anamnesis》，阅读时优先切到该卷自带的配乐。</p>
+    </section>
 
-      <div class="sect">
-        <div class="sect-title">资源</div>
-        <div class="row">
-          <span class="row-k">启动时自动同步</span>
-          <label class="switch"><input type="checkbox" id="swAutoSync" checked><i></i></label>
-        </div>
-        <div class="row">
-          <span class="row-k">下载原图</span>
-          <label class="switch"><input type="checkbox" id="swImages" checked><i></i></label>
-        </div>
-        <div class="row">
-          <span class="row-k">占用空间</span>
-          <span class="row-v" id="storageState">—</span>
-        </div>
-        <div class="row-btns">
-          <button class="btn line" id="btnClearCache">清理缓存</button>
-          <button class="btn line" id="btnOpenWeb">官方活动页</button>
-        </div>
+    <section class="sect">
+      <div class="sect-title">资源</div>
+      <div class="row">
+        <span class="row-k">启动时自动同步</span>
+        <label class="switch"><input type="checkbox" id="swAutoSync" checked><i></i></label>
       </div>
+      <div class="row">
+        <span class="row-k">下载原图</span>
+        <label class="switch"><input type="checkbox" id="swImages" checked><i></i></label>
+      </div>
+      <div class="row">
+        <span class="row-k">占用空间</span>
+        <span class="row-v" id="storageState">—</span>
+      </div>
+      <div class="row-btns">
+        <button class="btn line" id="btnClearCache">清理缓存</button>
+        <button class="btn line" id="btnOpenWeb">官方活动页</button>
+      </div>
+    </section>
 
-      <div class="sect">
-        <div class="sect-title">关于</div>
-        <p class="about">果壳里的提瓦特 <span id="appVer">0.6.0</span><br>
-        粉丝自制，非官方应用，不参与任何盈利。<br>
-        活动美术、设定集内容与音乐版权归米哈游（miHoYo / HoYoverse）所有，遵循米哈游同人创作约定使用，仅供个人阅读与欣赏，请勿二次分发或商用。</p>
-      </div>
-    </div>
+    <section class="sect">
+      <div class="sect-title">关于</div>
+      <p class="about">果壳里的提瓦特 <span id="appVer">0.7.0</span><br>
+      粉丝自制，非官方应用，不参与任何盈利。<br>
+      活动美术、设定集内容与音乐版权归米哈游（miHoYo / HoYoverse）所有，遵循米哈游同人创作约定使用，仅供个人阅读与欣赏，请勿二次分发或商用。</p>
+    </section>
   </div>
 </aside>
 
